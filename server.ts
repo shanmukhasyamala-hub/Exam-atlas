@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
-interface CheckUpdatesRequestBody {
+interface OfficialSyncRequestBody {
   exam: {
     id: string;
     name: string;
@@ -22,25 +22,13 @@ interface CheckUpdatesRequestBody {
     applicationFee: string;
     minAge: number;
     maxAge: number;
+    obcRelaxation?: number;
+    scStRelaxation?: number;
+    attemptsLimit: string;
+    attemptsSummary?: string;
     syllabusSummary: string;
     officialWebsite: string;
   };
-}
-
-interface ProposedFieldDiff {
-  field:
-    | 'registrationDeadline'
-    | 'examDate'
-    | 'applicationFee'
-    | 'ageRange'
-    | 'syllabusSummary'
-    | 'officialWebsite';
-  label: string;
-  oldValue: string;
-  proposedValue: string;
-  reason: string;
-  sourceUrl?: string;
-  sourceTitle?: string;
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -54,95 +42,204 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-function extractJsonBlock(rawText: string): unknown {
+function sanitizeSafeHttpUrl(rawUrl: unknown, fallback: string): string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return fallback;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return fallback;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return fallback;
+    }
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
+function extractDomain(urlStr: string): string {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeString(value: unknown, maxLen = 300): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+}
+
+function extractJsonBlock(rawText: string): Record<string, unknown> {
   const trimmed = rawText.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
   try {
-    return JSON.parse(candidate);
+    const parsed = JSON.parse(candidate);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
   } catch {
     const start = candidate.indexOf('{');
     const end = candidate.lastIndexOf('}');
     if (start !== -1 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1));
+      const parsed = JSON.parse(candidate.slice(start, end + 1));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
     }
-    throw new Error('Could not parse structured JSON from official update response.');
+  }
+  throw new Error('Could not parse structured JSON from official sync response.');
+}
+
+async function runOfficialGroundedInteraction(
+  ai: GoogleGenAI,
+  prompt: string,
+  systemInstruction: string,
+) {
+  try {
+    return await ai.interactions.create({
+      model: 'gemini-2.5-flash',
+      input: prompt,
+      system_instruction: systemInstruction,
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('NOT_FOUND') || msg.includes('404') || msg.includes('not supported')) {
+      return await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        system_instruction: systemInstruction,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+    }
+    throw err;
   }
 }
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   // Health check
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'exam-atlas' });
   });
 
-  // Self-Updating Official Check Layer powered by Gemini Interactions API + Google Search Grounding
-  app.post('/api/check-official-updates', async (req, res) => {
+  // Self-Updating Official Sync Engine powered by Gemini API + Google Search Grounding
+  app.post('/api/official-sync', async (req, res) => {
     try {
-      const body = req.body as Partial<CheckUpdatesRequestBody>;
-      const exam = body?.exam;
+      const body = req.body as Partial<OfficialSyncRequestBody>;
+      const rawExam = body?.exam;
 
-      if (!exam || typeof exam.name !== 'string' || !exam.name.trim()) {
-        res.status(400).json({ error: 'A valid exam record is required to check official updates.' });
+      if (
+        !rawExam ||
+        typeof rawExam.id !== 'string' ||
+        !rawExam.id.trim() ||
+        typeof rawExam.name !== 'string' ||
+        !rawExam.name.trim()
+      ) {
+        res.status(400).json({ error: 'A valid exam record is required for official sync.' });
         return;
       }
+
+      const exam = {
+        id: sanitizeString(rawExam.id, 80),
+        name: sanitizeString(rawExam.name, 160),
+        shortName: sanitizeString(rawExam.shortName || rawExam.name, 80),
+        conductingBody: sanitizeString(rawExam.conductingBody, 160),
+        registrationDeadline: sanitizeString(rawExam.registrationDeadline, 32),
+        examDate: sanitizeString(rawExam.examDate, 32),
+        applicationFee: sanitizeString(rawExam.applicationFee, 180),
+        minAge: Number.isFinite(Number(rawExam.minAge)) ? Number(rawExam.minAge) : 18,
+        maxAge: Number.isFinite(Number(rawExam.maxAge)) ? Number(rawExam.maxAge) : 32,
+        attemptsLimit: sanitizeString(rawExam.attemptsLimit, 200),
+        attemptsSummary: sanitizeString(rawExam.attemptsSummary, 300),
+        syllabusSummary: sanitizeString(rawExam.syllabusSummary, 500),
+        officialWebsite: sanitizeSafeHttpUrl(rawExam.officialWebsite, 'https://upsc.gov.in'),
+      };
 
       const ai = getGeminiClient();
       if (!ai) {
         res.status(503).json({
           error:
-            'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to run live official scans.',
+            'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to enable live official sync.',
         });
         return;
       }
 
       const todayIso = new Date().toISOString().slice(0, 10);
-      const currentAgeRange = `${exam.minAge}-${exam.maxAge}`;
+      const officialDomain = extractDomain(exam.officialWebsite);
 
       const prompt = [
         `Today's date is ${todayIso}.`,
-        `Check the latest official Indian recruitment notification and exam calendar for "${exam.name}" (${exam.shortName}), conducted by ${exam.conductingBody}.`,
-        `Official portal on record: ${exam.officialWebsite}.`,
+        `Search the latest official Indian government / conducting body notification specifically from "${officialDomain || exam.officialWebsite}" for "${exam.name}" (${exam.shortName}), conducted by ${exam.conductingBody}.`,
         ``,
         `Current stored values in Exam Atlas:`,
         `- registrationDeadline (YYYY-MM-DD): ${exam.registrationDeadline}`,
         `- examDate (YYYY-MM-DD): ${exam.examDate}`,
         `- applicationFee: ${exam.applicationFee}`,
-        `- ageRange (General min-max): ${currentAgeRange}`,
+        `- ageLimit (General min-max): ${exam.minAge}-${exam.maxAge}`,
+        `- attemptsPolicy summary: ${exam.attemptsSummary || exam.attemptsLimit}`,
         `- syllabusSummary: ${exam.syllabusSummary}`,
         `- officialWebsite: ${exam.officialWebsite}`,
         ``,
-        `Search official Indian government / conducting body portals for the latest cycle updates (dates, registration deadlines, age limits, fee revisions, or pattern/syllabus notices).`,
-        `Return ONLY a valid JSON object matching this exact schema (no markdown commentary outside the JSON):`,
+        `Compare ONLY against verified official announcements from ${officialDomain || exam.officialWebsite} or official government gazettes. Do NOT guess or fabricate dates from coaching blogs.`,
+        `Return ONLY a valid JSON object matching this exact structure (no markdown outside JSON):`,
         `{`,
-        `  "summary": "1-2 sentence plain-English audit summary",`,
         `  "checkedDate": "${todayIso}",`,
-        `  "diffs": [`,
+        `  "hasChanges": true | false,`,
+        `  "noticeTitle": "Official notification or calendar title",`,
+        `  "officialSourceUrl": "Direct official portal or PDF URL",`,
+        `  "registrationDeadline": "YYYY-MM-DD or null if unchanged/unannounced",`,
+        `  "examDate": "YYYY-MM-DD or null if unchanged/unannounced",`,
+        `  "applicationFee": "Updated category-wise fee string or null if unchanged",`,
+        `  "ageLimit": { "minAge": number, "maxAge": number, "obcRelaxation": number, "scStRelaxation": number } | null,`,
+        `  "attemptsPolicy": {`,
+        `    "type": "capped" | "age-only" | "unlimited",`,
+        `    "whatCountsAsAttempt": "Plain-English rule if changed",`,
+        `    "byCategory": {`,
+        `      "General": { "maxAttempts": number | null, "upperAge": number | null },`,
+        `      "EWS": { "maxAttempts": number | null, "upperAge": number | null },`,
+        `      "OBC": { "maxAttempts": number | null, "upperAge": number | null },`,
+        `      "SC": { "maxAttempts": number | null, "upperAge": number | null },`,
+        `      "ST": { "maxAttempts": number | null, "upperAge": number | null },`,
+        `      "PwBD_UR_EWS": { "maxAttempts": number | null, "upperAge": number | null },`,
+        `      "PwBD_OBC": { "maxAttempts": number | null, "upperAge": number | null },`,
+        `      "PwBD_SC_ST": { "maxAttempts": number | null, "upperAge": number | null }`,
+        `    }`,
+        `  } | null,`,
+        `  "syllabusOrPatternChanges": "Concise 1-sentence plain-English note if official pattern/syllabus changed, else null",`,
+        `  "changesSummary": [`,
         `    {`,
-        `      "field": "registrationDeadline" | "examDate" | "applicationFee" | "ageRange" | "syllabusSummary" | "officialWebsite",`,
-        `      "label": "Human readable field label",`,
-        `      "oldValue": "Current value from record",`,
-        `      "proposedValue": "Updated value (use YYYY-MM-DD for dates, or 'min-max' like '21-32' for ageRange)",`,
-        `      "reason": "Concise explanation citing the latest official notice or calendar",`,
-        `      "sourceUrl": "Official URL if available",`,
-        `      "sourceTitle": "Official source title"`,
+        `      "field": "registrationDeadline" | "examDate" | "applicationFee" | "ageLimit" | "attemptsPolicy" | "syllabusOrPatternChanges",`,
+        `      "label": "Human-readable field name",`,
+        `      "oldValue": "Previous value",`,
+        `      "newValue": "New verified official value",`,
+        `      "summary": "Crisp 1-line official change summary (e.g. SBI PO 2026: General/EWS attempts updated from 4 to 6)"`,
         `    }`,
         `  ]`,
         `}`,
-        `If all fields appear consistent with the latest official calendar, return an empty "diffs" array and note that in "summary".`,
+        `If all stored fields match the latest official announcement or no newer official notice is published yet, set "hasChanges": false, leave unchanged fields as null, and return an empty "changesSummary" array.`,
       ].join('\n');
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        system_instruction:
-          'You are an accurate Indian competitive exam notification auditor for Exam Atlas. Rely strictly on official government portals (upsc.gov.in, ssc.gov.in, ibps.in, rbi.org.in, rrbcdg.gov.in, gate, nta.ac.in, etc.) via Google Search grounding. Never invent unofficial coaching dates. Return strictly valid JSON.',
-        tools: [{ type: 'google_search' }],
-        store: false,
-      });
+      const systemInstruction = `You are the Official Sync Engine for Exam Atlas, an Indian Career & Exam Decision Guide. Rely strictly on official Indian exam portals (upsc.gov.in, ssc.gov.in, ibps.in, sbi.co.in, rbi.org.in, icai.org, rrbcdg.gov.in, nta.ac.in, etc.) via Google Search grounding. Prioritize ${officialDomain || exam.officialWebsite}. Never invent unverified dates or coaching rumors. Output strictly valid JSON.`;
+
+      const interaction = await runOfficialGroundedInteraction(ai, prompt, systemInstruction);
 
       const sources: Array<{ url: string; title?: string }> = [];
       const seenUrls = new Set<string>();
@@ -152,8 +249,11 @@ async function startServer() {
             if (block.type === 'text') {
               for (const ann of block.annotations ?? []) {
                 if (ann.type === 'url_citation' && ann.url && !seenUrls.has(ann.url)) {
-                  seenUrls.add(ann.url);
-                  sources.push({ url: ann.url, title: ann.title });
+                  const safeUrl = sanitizeSafeHttpUrl(ann.url, '');
+                  if (safeUrl) {
+                    seenUrls.add(safeUrl);
+                    sources.push({ url: safeUrl, title: ann.title });
+                  }
                 }
               }
             }
@@ -163,60 +263,57 @@ async function startServer() {
 
       const rawText = interaction.output_text?.trim() ?? '';
       if (!rawText) {
-        res.status(502).json({ error: 'The official update check returned an empty response.' });
+        res.status(502).json({ error: 'Official sync returned an empty response.' });
         return;
       }
 
-      const parsed = extractJsonBlock(rawText) as {
-        summary?: string;
-        checkedDate?: string;
-        diffs?: ProposedFieldDiff[];
-      };
-
-      const validFields = new Set([
-        'registrationDeadline',
-        'examDate',
-        'applicationFee',
-        'ageRange',
-        'syllabusSummary',
-        'officialWebsite',
-      ]);
-
-      const diffs: ProposedFieldDiff[] = Array.isArray(parsed.diffs)
-        ? parsed.diffs
-            .filter(
-              (d) =>
-                d &&
-                typeof d.field === 'string' &&
-                validFields.has(d.field) &&
-                typeof d.proposedValue === 'string' &&
-                d.proposedValue.trim().length > 0 &&
-                d.proposedValue.trim() !== String(d.oldValue ?? '').trim(),
-            )
-            .map((d) => ({
-              field: d.field,
-              label: d.label || d.field,
-              oldValue: String(d.oldValue ?? ''),
-              proposedValue: d.proposedValue.trim(),
-              reason: d.reason || 'Updated per latest official exam notification.',
-              sourceUrl: d.sourceUrl || sources[0]?.url || exam.officialWebsite,
-              sourceTitle: d.sourceTitle || sources[0]?.title || exam.conductingBody,
-            }))
-        : [];
+      const parsed = extractJsonBlock(rawText);
+      const safeOfficialSourceUrl = sanitizeSafeHttpUrl(
+        parsed.officialSourceUrl,
+        sources[0]?.url || exam.officialWebsite,
+      );
 
       res.json({
         examId: exam.id,
-        checkedDate: parsed.checkedDate || todayIso,
-        summary:
-          parsed.summary ||
-          (diffs.length > 0
-            ? `Found ${diffs.length} potential official update(s) for ${exam.shortName}.`
-            : `No conflicting official updates detected for ${exam.shortName} against current records.`),
-        diffs,
+        checkedDate: sanitizeString(parsed.checkedDate, 20) || todayIso,
+        hasChanges: Boolean(parsed.hasChanges),
+        noticeTitle:
+          sanitizeString(parsed.noticeTitle, 180) ||
+          sources[0]?.title ||
+          `${exam.shortName} Official Portal`,
+        officialSourceUrl: safeOfficialSourceUrl,
+        registrationDeadline:
+          typeof parsed.registrationDeadline === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(parsed.registrationDeadline.trim())
+            ? parsed.registrationDeadline.trim()
+            : null,
+        examDate:
+          typeof parsed.examDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.examDate.trim())
+            ? parsed.examDate.trim()
+            : null,
+        applicationFee:
+          typeof parsed.applicationFee === 'string' && parsed.applicationFee.trim()
+            ? parsed.applicationFee.trim().slice(0, 180)
+            : null,
+        ageLimit:
+          parsed.ageLimit && typeof parsed.ageLimit === 'object' ? parsed.ageLimit : null,
+        attemptsPolicy:
+          parsed.attemptsPolicy && typeof parsed.attemptsPolicy === 'object'
+            ? parsed.attemptsPolicy
+            : null,
+        syllabusOrPatternChanges:
+          typeof parsed.syllabusOrPatternChanges === 'string' &&
+          parsed.syllabusOrPatternChanges.trim()
+            ? parsed.syllabusOrPatternChanges.trim().slice(0, 400)
+            : null,
+        changesSummary: Array.isArray(parsed.changesSummary) ? parsed.changesSummary : [],
         sources,
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Unexpected server error while checking official updates.';
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unexpected server error while syncing official notices.';
       const status =
         message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED')
           ? 403

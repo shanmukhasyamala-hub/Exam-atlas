@@ -15,23 +15,36 @@ import type {
   AppliedNote,
   CareerRole,
   EligibilityResult,
+  ExamOfficialSyncRecord,
   ExamRecord,
+  UserProfile,
 } from '../types/atlas';
+import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import { getAttemptsPolicyForExam } from '../utils/attempts';
 import { computeExamCountdown } from '../utils/countdown';
 import { AppliedNotePanel } from './AppliedNotePanel';
+import { AttemptsCalculatorTable, AttemptsCompactBadge } from './AttemptsSection';
 import { ExamFlowchart, type ActiveRealityCheck } from './ExamFlowchart';
+import { OfficialSyncBadge } from './OfficialSyncBadge';
 import { SampleQuestionsPanel } from './SampleQuestionsPanel';
 
 interface ExamDrillDownViewProps {
   career: CareerRole;
   exam: ExamRecord;
+  profile: UserProfile;
   eligibility: EligibilityResult;
   appliedNote?: AppliedNote;
   isInCart: boolean;
+  usedAttempts: Record<string, number>;
+  syncState?: ExamSyncUiState;
+  syncRecord?: ExamOfficialSyncRecord;
+  syncError?: string;
   onBackToRoadmap: () => void;
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onSaveNote: (note: AppliedNote) => void;
   onDeleteNote: (itemId: string) => void;
+  onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
+  onSyncExamNow: (examId: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
 }
@@ -39,17 +52,26 @@ interface ExamDrillDownViewProps {
 export const ExamDrillDownView: React.FC<ExamDrillDownViewProps> = ({
   career,
   exam,
+  profile,
   eligibility,
   appliedNote,
   isInCart,
+  usedAttempts,
+  syncState,
+  syncRecord,
+  syncError,
   onBackToRoadmap,
   onToggleExamCart,
   onSaveNote,
   onDeleteNote,
+  onChangeUsedAttempts,
+  onSyncExamNow,
   onFlowchartNodeInspect,
   onExpandFlowchart,
 }) => {
   const countdown = computeExamCountdown(exam);
+  const attemptsPolicy = getAttemptsPolicyForExam(exam);
+  const usedCount = usedAttempts[exam.id] ?? 0;
 
   return (
     <div data-testid="exam-drilldown-view" className="space-y-6">
@@ -82,6 +104,14 @@ export const ExamDrillDownView: React.FC<ExamDrillDownViewProps> = ({
               <span>{eligibility.statusLabel}</span>
             </span>
 
+            <AttemptsCompactBadge
+              policy={attemptsPolicy}
+              profile={profile}
+              usedAttempts={usedCount}
+              examOrRoleName={exam.shortName}
+              size="sm"
+            />
+
             <button
               type="button"
               onClick={(e) => onToggleExamCart(exam.id, e.currentTarget)}
@@ -97,15 +127,24 @@ export const ExamDrillDownView: React.FC<ExamDrillDownViewProps> = ({
           </div>
         </div>
 
-        {/* Exam Heading */}
-        <div className="mt-4">
-          <p className="text-xs text-[#52606D] tabular-nums">
-            Drill-Down Exam Blueprint · {exam.conductingBody} · Last Verified: {exam.lastVerified}
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1C2A39] mt-1">
+        {/* Exam Heading + Official Auto-Sync Bar */}
+        <div className="mt-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <p className="text-xs text-[#52606D] tabular-nums">
+              Drill-Down Exam Blueprint · {exam.conductingBody}
+            </p>
+            <OfficialSyncBadge
+              exam={exam}
+              syncState={syncState}
+              syncRecord={syncRecord}
+              syncError={syncError}
+              onSyncNow={onSyncExamNow}
+            />
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1C2A39]">
             {exam.name}
           </h2>
-          <p className="mt-2 text-xs sm:text-sm text-[#52606D] leading-relaxed max-w-3xl">
+          <p className="text-xs sm:text-sm text-[#52606D] leading-relaxed max-w-3xl">
             {exam.overview}
           </p>
         </div>
@@ -186,6 +225,16 @@ export const ExamDrillDownView: React.FC<ExamDrillDownViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Category-Wise Attempts & Personal Calculator */}
+      <AttemptsCalculatorTable
+        itemKey={exam.id}
+        examOrRoleName={exam.shortName}
+        policy={attemptsPolicy}
+        profile={profile}
+        usedAttempts={usedCount}
+        onChangeUsedAttempts={onChangeUsedAttempts}
+      />
 
       {/* Complete Hierarchical Exam Flowchart Tree (with Expand to Full Page & Reality Checks) */}
       <ExamFlowchart

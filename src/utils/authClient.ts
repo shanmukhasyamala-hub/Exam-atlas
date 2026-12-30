@@ -46,26 +46,6 @@ export function purgeLegacyMockAuthStorage(): void {
   }
 }
 
-/**
- * Reads configured admin email from VITE_ADMIN_EMAIL env var.
- */
-export function getConfiguredAdminEmail(): string {
-  const envVal =
-    typeof import.meta !== 'undefined' &&
-    (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_EMAIL;
-  return (envVal && envVal.trim()) || '';
-}
-
-/**
- * Checks whether the current real signed-in Firebase user matches VITE_ADMIN_EMAIL.
- */
-export function isAdminUser(user: AuthUser | null): boolean {
-  if (!user || user.isGuest || !user.email) return false;
-  const adminEmail = getConfiguredAdminEmail();
-  if (!adminEmail) return false;
-  return user.email.trim().toLowerCase() === adminEmail.trim().toLowerCase();
-}
-
 export function validateEmailInput(email: string): AuthValidationResult {
   const trimmed = email.trim();
   if (!trimmed) return { valid: false, error: 'Please enter your email address.' };
@@ -374,7 +354,11 @@ export function loadUserVaultState(uid: string): PersistedAtlasState {
       readAlertIds: Array.isArray(parsed.readAlertIds) ? parsed.readAlertIds : [],
       dismissedAlertIds: Array.isArray(parsed.dismissedAlertIds) ? parsed.dismissedAlertIds : [],
       customTestAlerts: Array.isArray(parsed.customTestAlerts) ? parsed.customTestAlerts : [],
-      flaggedIssues: Array.isArray(parsed.flaggedIssues) ? parsed.flaggedIssues : [],
+      officialUpdateAlerts: Array.isArray(parsed.officialUpdateAlerts)
+        ? parsed.officialUpdateAlerts
+        : [],
+      usedAttempts: parsed.usedAttempts ?? {},
+      officialSyncCache: parsed.officialSyncCache ?? {},
       browserNotificationsEnabled: Boolean(parsed.browserNotificationsEnabled),
     };
   } catch {

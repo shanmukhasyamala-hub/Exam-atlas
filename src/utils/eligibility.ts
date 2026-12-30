@@ -27,6 +27,9 @@ export function getCategoryAgeRelaxation(
 ): number {
   if (category === 'OBC') return obcRelaxation;
   if (category === 'SC' || category === 'ST') return scStRelaxation;
+  if (category === 'PwBD_UR_EWS') return obcRelaxation > 0 || scStRelaxation > 0 ? 10 : 0;
+  if (category === 'PwBD_OBC') return obcRelaxation > 0 ? 10 + obcRelaxation : 0;
+  if (category === 'PwBD_SC_ST') return scStRelaxation > 0 ? 10 + scStRelaxation : 0;
   return 0;
 }
 

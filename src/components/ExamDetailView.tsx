@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowRight,
   BookmarkCheck,
@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  Flag,
   ShoppingBag,
   XCircle,
 } from 'lucide-react';
@@ -15,26 +14,38 @@ import type {
   CareerRole,
   DecisionStatus,
   EligibilityResult,
+  ExamOfficialSyncRecord,
   ExamRecord,
+  UserProfile,
 } from '../types/atlas';
+import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import { getAttemptsPolicyForExam } from '../utils/attempts';
 import { computeExamCountdown, formatReadableDate } from '../utils/countdown';
 import { AppliedNotePanel } from './AppliedNotePanel';
+import { AttemptsCalculatorTable, AttemptsCompactBadge } from './AttemptsSection';
 import { ExamFlowchart, type ActiveRealityCheck } from './ExamFlowchart';
+import { OfficialSyncBadge } from './OfficialSyncBadge';
 import { SampleQuestionsPanel } from './SampleQuestionsPanel';
 
 interface ExamDetailViewProps {
   exam: ExamRecord;
+  profile: UserProfile;
   eligibility: EligibilityResult;
   unlockedCareers: CareerRole[];
   decision?: DecisionStatus;
   appliedNote?: AppliedNote;
   inCart: boolean;
+  usedAttempts: number;
+  syncState?: ExamSyncUiState;
+  syncRecord?: ExamOfficialSyncRecord;
+  syncError?: string;
   onSetDecision: (itemId: string, status: DecisionStatus | undefined) => void;
   onSaveNote: (note: AppliedNote) => void;
   onDeleteNote: (itemId: string) => void;
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onSelectUnlockedCareer: (career: CareerRole) => void;
-  onFlagOutdated: (targetType: 'career' | 'exam', targetId: string, targetTitle: string, note: string) => void;
+  onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
+  onSyncExamNow: (examId: string) => void;
   onHoverIneligible?: (suggestion: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
@@ -44,36 +55,29 @@ const DECISION_OPTIONS: DecisionStatus[] = ['Considering', 'Target 2027', 'Ruled
 
 export const ExamDetailView: React.FC<ExamDetailViewProps> = ({
   exam,
+  profile,
   eligibility,
   unlockedCareers,
   decision,
   appliedNote,
   inCart,
+  usedAttempts,
+  syncState,
+  syncRecord,
+  syncError,
   onSetDecision,
   onSaveNote,
   onDeleteNote,
   onToggleExamCart,
   onSelectUnlockedCareer,
-  onFlagOutdated,
+  onChangeUsedAttempts,
+  onSyncExamNow,
   onHoverIneligible,
   onFlowchartNodeInspect,
   onExpandFlowchart,
 }) => {
-  const [flagOpen, setFlagOpen] = useState(false);
-  const [flagNote, setFlagNote] = useState('');
-  const [flagSent, setFlagSent] = useState(false);
-
   const countdown = computeExamCountdown(exam);
-
-  const handleSubmitFlag = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!flagNote.trim()) return;
-    onFlagOutdated('exam', exam.id, exam.name, flagNote.trim());
-    setFlagNote('');
-    setFlagOpen(false);
-    setFlagSent(true);
-    setTimeout(() => setFlagSent(false), 3000);
-  };
+  const attemptsPolicy = getAttemptsPolicyForExam(exam);
 
   return (
     <article className="space-y-6">
@@ -84,8 +88,6 @@ export const ExamDetailView: React.FC<ExamDetailViewProps> = ({
             <span>{exam.conductingBody}</span>
             <span aria-hidden="true">·</span>
             <span>{exam.frequency}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">Last Verified: {exam.lastVerified}</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -115,6 +117,24 @@ export const ExamDetailView: React.FC<ExamDetailViewProps> = ({
               <span>{eligibility.statusLabel}</span>
             </span>
           </div>
+        </div>
+
+        {/* Official Sync Pill + Personalized Attempts Pill */}
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <OfficialSyncBadge
+            exam={exam}
+            syncState={syncState}
+            syncRecord={syncRecord}
+            syncError={syncError}
+            onSyncNow={onSyncExamNow}
+          />
+          <AttemptsCompactBadge
+            policy={attemptsPolicy}
+            profile={profile}
+            usedAttempts={usedAttempts}
+            examOrRoleName={exam.shortName}
+            size="sm"
+          />
         </div>
 
         <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1C2A39]">{exam.name}</h2>
@@ -292,43 +312,8 @@ export const ExamDetailView: React.FC<ExamDetailViewProps> = ({
           <div>
             <p className="text-xs font-semibold text-[#52606D]">Pattern &amp; Syllabus Snapshot</p>
             <p className="mt-1 text-[#1C2A39] leading-relaxed">{exam.syllabusSummary}</p>
-            <div className="mt-2 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setFlagOpen((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs text-[#52606D] hover:text-[#8C2D32] cursor-pointer"
-              >
-                <Flag className="w-3.5 h-3.5" />
-                <span>Flag Outdated Info</span>
-              </button>
-              {flagSent && (
-                <span className="text-xs font-medium text-[#2C4A2E]">Flagged for Admin Review</span>
-              )}
-            </div>
           </div>
         </div>
-
-        {flagOpen && (
-          <form
-            onSubmit={handleSubmitFlag}
-            className="mt-3 p-3.5 rounded-lg bg-[#F9F7F2] border border-[#E2DDD3] flex flex-col sm:flex-row gap-2"
-          >
-            <input
-              type="text"
-              required
-              value={flagNote}
-              onChange={(e) => setFlagNote(e.target.value)}
-              placeholder="Note outdated date, fee, or pattern change for the admin..."
-              className="flex-1 rounded-lg border border-[#E2DDD3] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#1C2A39]"
-            />
-            <button
-              type="submit"
-              className="px-3.5 py-1.5 rounded-lg bg-[#1C2A39] text-[#FFFFFF] text-xs font-medium whitespace-nowrap cursor-pointer"
-            >
-              Submit Flag
-            </button>
-          </form>
-        )}
 
         {/* Personal Applied Notes */}
         <div className="mt-6">
@@ -342,6 +327,16 @@ export const ExamDetailView: React.FC<ExamDetailViewProps> = ({
           />
         </div>
       </div>
+
+      {/* Category-Wise Attempt Limits & Personal Attempts Calculator */}
+      <AttemptsCalculatorTable
+        itemKey={exam.id}
+        examOrRoleName={exam.shortName}
+        policy={attemptsPolicy}
+        profile={profile}
+        usedAttempts={usedAttempts}
+        onChangeUsedAttempts={onChangeUsedAttempts}
+      />
 
       {/* Notebook-Tree Flowchart */}
       <ExamFlowchart

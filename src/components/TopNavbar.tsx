@@ -46,7 +46,6 @@ const MODE_TABS: Array<{ id: AppModeTab; label: string }> = [
   { id: 'exams-to-jobs', label: 'Exams to Jobs' },
   { id: 'categories', label: 'All 20 Categories' },
   { id: 'decisions', label: 'My Decisions & Cart' },
-  { id: 'admin', label: 'Admin Editor' },
 ];
 
 export const TopNavbar: React.FC<TopNavbarProps> = ({

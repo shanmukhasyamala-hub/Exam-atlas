@@ -22,10 +22,12 @@ export const DEFAULT_PERSISTED_STATE: PersistedAtlasState = {
   // Pre-seed two realistic tracked exams (including one closing soon so countdowns & bell badge work immediately)
   examCart: ['upsc-cds', 'upsc-cse', 'ssc-cgl'],
   examOverrides: {},
+  usedAttempts: {},
+  officialSyncCache: {},
+  officialUpdateAlerts: [],
   readAlertIds: [],
   dismissedAlertIds: [],
   customTestAlerts: [],
-  flaggedIssues: [],
   browserNotificationsEnabled: false,
 };
 
@@ -57,10 +59,14 @@ export class LocalStorageAtlasRepository implements AtlasRepository {
         appliedNotes: parsed.appliedNotes ?? {},
         examCart: Array.isArray(parsed.examCart) ? parsed.examCart : DEFAULT_PERSISTED_STATE.examCart,
         examOverrides: parsed.examOverrides ?? {},
+        usedAttempts: parsed.usedAttempts ?? {},
+        officialSyncCache: parsed.officialSyncCache ?? {},
+        officialUpdateAlerts: Array.isArray(parsed.officialUpdateAlerts)
+          ? parsed.officialUpdateAlerts
+          : [],
         readAlertIds: Array.isArray(parsed.readAlertIds) ? parsed.readAlertIds : [],
         dismissedAlertIds: Array.isArray(parsed.dismissedAlertIds) ? parsed.dismissedAlertIds : [],
         customTestAlerts: Array.isArray(parsed.customTestAlerts) ? parsed.customTestAlerts : [],
-        flaggedIssues: Array.isArray(parsed.flaggedIssues) ? parsed.flaggedIssues : [],
         browserNotificationsEnabled: Boolean(parsed.browserNotificationsEnabled),
       };
     } catch {

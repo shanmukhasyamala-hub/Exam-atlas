@@ -9,7 +9,65 @@ export type QualificationLevel =
   | 'Postgraduate'
   | 'CA / CMA / CS';
 
-export type ReservationCategory = 'General' | 'EWS' | 'OBC' | 'SC' | 'ST';
+export type AttemptCategoryKey =
+  | 'General'
+  | 'EWS'
+  | 'OBC'
+  | 'SC'
+  | 'ST'
+  | 'PwBD_UR_EWS'
+  | 'PwBD_OBC'
+  | 'PwBD_SC_ST';
+
+export type ReservationCategory = AttemptCategoryKey;
+
+export interface CategoryAttemptRule {
+  /** null means Unlimited / No fixed cap (subject to age limit if any) */
+  maxAttempts: number | null;
+  /** null means No upper age limit */
+  upperAge: number | null;
+  /** Optional short clarification (e.g. "Unlimited when reserved", "Post-wise 27–32 yrs") */
+  note?: string;
+}
+
+export interface AttemptsPolicy {
+  type: 'capped' | 'age-only' | 'unlimited';
+  whatCountsAsAttempt: string;
+  /** Optional extra note such as exam frequency / cycle info */
+  cycleNote?: string;
+  byCategory: Record<AttemptCategoryKey, CategoryAttemptRule>;
+}
+
+export interface OfficialSyncChange {
+  id: string;
+  examId: string;
+  examShortName: string;
+  field:
+    | 'registrationDeadline'
+    | 'examDate'
+    | 'applicationFee'
+    | 'ageLimit'
+    | 'attemptsPolicy'
+    | 'syllabusOrPatternChanges'
+    | 'officialWebsite';
+  label: string;
+  oldValue: string;
+  newValue: string;
+  summary: string;
+  officialSourceUrl: string;
+  noticeTitle: string;
+  detectedAt: string; // YYYY-MM-DD
+}
+
+export interface ExamOfficialSyncRecord {
+  examId: string;
+  lastSyncedAt: string; // ISO timestamp
+  lastVerifiedDate: string; // YYYY-MM-DD
+  officialSourceUrl: string;
+  noticeTitle?: string;
+  syllabusOrPatternNote?: string;
+  recentOfficialChanges: OfficialSyncChange[];
+}
 
 export type AcademicStream =
   | 'Any'
@@ -183,8 +241,11 @@ export interface ExamRecord {
   passingCriteria?: string;
   syllabusSummary: string;
   attemptsLimit: string;
+  attemptsPolicy?: AttemptsPolicy;
   officialWebsite: string;
   lastVerified: string; // YYYY-MM-DD
+  lastSyncedAt?: string; // ISO timestamp
+  recentOfficialChanges?: OfficialSyncChange[];
   overview: string;
   unlockedJobIds: string[];
   unlockedJobLabels: string[];
@@ -225,6 +286,7 @@ export interface CareerRole {
   officialWebsite: string;
   relatedExams: string[];
   furtherStudyOptions: string[];
+  attemptsPolicy?: AttemptsPolicy;
   // Extra signature decision-guide field
   dayInTheLife: string;
 }
@@ -259,48 +321,15 @@ export interface AlertNotification {
   id: string;
   examId: string;
   examShortName: string;
-  milestoneType: 'registration' | 'exam' | 'test';
+  milestoneType: 'registration' | 'exam' | 'test' | 'official-update';
   daysLeft: number;
   threshold: 1 | 7 | 30 | 0;
   title: string;
   message: string;
+  sourceUrl?: string;
   createdAt: string;
   read: boolean;
   dismissed: boolean;
-}
-
-export interface FlaggedIssue {
-  id: string;
-  targetType: 'exam' | 'career';
-  targetId: string;
-  targetTitle: string;
-  note: string;
-  createdAt: string;
-  resolved: boolean;
-}
-
-export interface OfficialUpdateDiff {
-  field:
-    | 'registrationDeadline'
-    | 'examDate'
-    | 'applicationFee'
-    | 'ageRange'
-    | 'syllabusSummary'
-    | 'officialWebsite';
-  label: string;
-  oldValue: string;
-  proposedValue: string;
-  reason: string;
-  sourceUrl?: string;
-  sourceTitle?: string;
-}
-
-export interface OfficialCheckResponse {
-  examId: string;
-  checkedDate: string;
-  summary: string;
-  diffs: OfficialUpdateDiff[];
-  sources: Array<{ url: string; title?: string }>;
 }
 
 export type MascotPose =
@@ -317,8 +346,7 @@ export type AppModeTab =
   | 'jobs-to-exams'
   | 'exams-to-jobs'
   | 'categories'
-  | 'decisions'
-  | 'admin';
+  | 'decisions';
 
 export interface CareerJourneyRouteOption {
   id: string;
@@ -381,10 +409,16 @@ export interface PersistedAtlasState {
   decisions: Record<string, DecisionStatus>; // keyed by careerId or examId
   appliedNotes: Record<string, AppliedNote>;
   examCart: string[]; // examIds
+  /** Auto-applied official updates merged onto base exams */
   examOverrides: Record<string, Partial<ExamRecord>>;
+  /** Per-exam "Attempts Already Used" counter (keyed by examId or careerId) */
+  usedAttempts: Record<string, number>;
+  /** Sync metadata & recent official change log per examId */
+  officialSyncCache: Record<string, ExamOfficialSyncRecord>;
+  /** Auto-generated alerts when an official update changes a tracked exam */
+  officialUpdateAlerts: AlertNotification[];
   readAlertIds: string[];
   dismissedAlertIds: string[];
   customTestAlerts: AlertNotification[];
-  flaggedIssues: FlaggedIssue[];
   browserNotificationsEnabled: boolean;
 }

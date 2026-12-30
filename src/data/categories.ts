@@ -6,6 +6,7 @@ import type {
   SectorType,
 } from '../types/atlas';
 import { FEATURED_CAREERS } from './featuredCareers';
+import { getAttemptsPolicyForCareer } from '../utils/attempts';
 
 interface CategoryBlueprint {
   id: string;
@@ -1104,6 +1105,12 @@ for (const group of EXTENDED_SUBROLES) {
       furtherStudyOptions: bp.defaultFurtherStudy,
       dayInTheLife: bp.defaultDayInTheLife,
     });
+  }
+}
+
+for (const career of ALL_CAREERS) {
+  if (!career.attemptsPolicy) {
+    career.attemptsPolicy = getAttemptsPolicyForCareer(career);
   }
 }
 

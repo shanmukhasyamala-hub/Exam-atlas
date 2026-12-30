@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { doc, setDoc } from 'firebase/firestore';
 import { INITIAL_EXAMS } from './data/exams';
 import { ALL_CAREERS, CAREER_CATEGORIES } from './data/categories';
+import { db } from './lib/firebase';
 import type {
   AlertNotification,
   AppModeTab,
@@ -14,6 +16,13 @@ import type {
   PersistedAtlasState,
   UserProfile,
 } from './types/atlas';
+import {
+  buildCategorySwitchMascotTip,
+  calculatePersonalAttempts,
+  getAttemptsPolicyForCareer,
+  getAttemptsPolicyForExam,
+} from './utils/attempts';
+import { resolveLinkedExam } from './utils/careerJourney';
 import { evaluateCareerEligibility } from './utils/eligibility';
 import { generateExamAlerts } from './utils/countdown';
 import { atlasRepository } from './utils/storage';
@@ -25,6 +34,8 @@ import {
   signOutFirebase,
   subscribeToFirebaseAuth,
 } from './utils/authClient';
+import { buildOfficialUpdateAlert } from './services/officialSync';
+import { useAutoSyncExams } from './hooks/useAutoSyncExams';
 import { LandingPage } from './components/LandingPage';
 import { TopNavbar } from './components/TopNavbar';
 import { EligibilityStrip } from './components/EligibilityStrip';
@@ -32,7 +43,6 @@ import { JobsToExamsView } from './components/JobsToExamsView';
 import { ExamsToJobsView } from './components/ExamsToJobsView';
 import { AllCategoriesView } from './components/AllCategoriesView';
 import { MyDecisionsCartView } from './components/MyDecisionsCartView';
-import { AdminEditorView } from './components/AdminEditorView';
 import { MascotCompanion } from './components/MascotCompanion';
 import { AuthModal } from './components/AuthModal';
 import { AccountDetailsModal } from './components/AccountDetailsModal';
@@ -168,54 +178,44 @@ export default function App() {
     }
   }, [state, authUser]);
 
-  // Merge base exams with Admin Editor overrides (including live flowchartTree overrides)
+  // Merge base exams with auto-applied official sync overrides
   const exams: ExamRecord[] = useMemo(() => {
     return INITIAL_EXAMS.map((base) => {
       const override = state.examOverrides[base.id];
-      if (!override) return base;
+      const syncRec = state.officialSyncCache[base.id];
+      if (!override && !syncRec) return base;
       return {
         ...base,
-        ...override,
-        eligibility: override.eligibility
+        ...(override ?? {}),
+        eligibility: override?.eligibility
           ? { ...base.eligibility, ...override.eligibility }
           : base.eligibility,
-        flowchart: override.flowchart ?? base.flowchart,
-        flowchartTree: override.flowchartTree ?? base.flowchartTree,
+        attemptsPolicy: override?.attemptsPolicy ?? base.attemptsPolicy,
+        flowchart: override?.flowchart ?? base.flowchart,
+        flowchartTree: override?.flowchartTree ?? base.flowchartTree,
+        lastSyncedAt: syncRec?.lastSyncedAt ?? override?.lastSyncedAt ?? base.lastSyncedAt,
+        lastVerified: syncRec?.lastVerifiedDate ?? override?.lastVerified ?? base.lastVerified,
+        recentOfficialChanges:
+          syncRec?.recentOfficialChanges ??
+          override?.recentOfficialChanges ??
+          base.recentOfficialChanges,
       };
     });
-  }, [state.examOverrides]);
+  }, [state.examOverrides, state.officialSyncCache]);
 
-  // Live eligibility count across all 360+ roles
-  const eligibleCareersCount = useMemo(() => {
-    return ALL_CAREERS.filter((c) => evaluateCareerEligibility(state.profile, c).eligible).length;
-  }, [state.profile]);
-
-  // Live countdown alerts (30d / 7d / 1d) + any live preview test alerts
-  const alerts: AlertNotification[] = useMemo(() => {
-    const autoAlerts = generateExamAlerts({
-      exams,
-      examCart: state.examCart,
-      decisions: state.decisions,
-      appliedNotes: state.appliedNotes,
-      readAlertIds: state.readAlertIds,
-      dismissedAlertIds: state.dismissedAlertIds,
-    });
-    const customAlerts = state.customTestAlerts
-      .filter((a) => !state.dismissedAlertIds.includes(a.id))
-      .map((a) => ({
-        ...a,
-        read: state.readAlertIds.includes(a.id) || a.read,
-      }));
-    return [...customAlerts, ...autoAlerts];
-  }, [
-    exams,
-    state.examCart,
-    state.decisions,
-    state.appliedNotes,
-    state.readAlertIds,
-    state.dismissedAlertIds,
-    state.customTestAlerts,
-  ]);
+  // Priority tracked exams for polite background stale checks (>24h old)
+  const priorityExamIds = useMemo(() => {
+    const tracked = new Set<string>(state.examCart);
+    for (const [id, status] of Object.entries(state.decisions)) {
+      if (status === 'Target 2027') tracked.add(id);
+    }
+    for (const [id, note] of Object.entries(state.appliedNotes)) {
+      if (note.hasApplied) tracked.add(id);
+    }
+    tracked.add(selectedExamId);
+    tracked.add('upsc-cse');
+    return Array.from(tracked);
+  }, [state.examCart, state.decisions, state.appliedNotes, selectedExamId]);
 
   const sendBrowserNotification = useCallback(
     (title: string, body: string) => {
@@ -236,6 +236,111 @@ export default function App() {
     },
     [],
   );
+
+  // Self-Updating Official Sync Engine (24h stale background check + manual on-demand sync)
+  const { syncStates, syncErrors, syncExamNow, checkExamIfStale } = useAutoSyncExams({
+    exams,
+    officialSyncCache: state.officialSyncCache,
+    enabled: stage === 'app',
+    priorityExamIds,
+    onApplyOfficialSync: ({ exam, patch, changes, syncRecord, isBackground }) => {
+      setState((prev) => {
+        const isTracked =
+          prev.examCart.includes(exam.id) ||
+          prev.decisions[exam.id] === 'Target 2027' ||
+          Boolean(prev.appliedNotes[exam.id]?.hasApplied);
+
+        let nextOfficialAlerts = prev.officialUpdateAlerts;
+        if (changes.length > 0 && (isTracked || !isBackground)) {
+          const newAlert = buildOfficialUpdateAlert(exam, changes);
+          if (!prev.officialUpdateAlerts.some((a) => a.id === newAlert.id)) {
+            nextOfficialAlerts = [newAlert, ...prev.officialUpdateAlerts].slice(0, 15);
+            if (prev.browserNotificationsEnabled) {
+              sendBrowserNotification(newAlert.title, newAlert.message);
+            }
+          }
+        }
+
+        return {
+          ...prev,
+          examOverrides: {
+            ...prev.examOverrides,
+            [exam.id]: {
+              ...(prev.examOverrides[exam.id] ?? {}),
+              ...patch,
+            },
+          },
+          officialSyncCache: {
+            ...prev.officialSyncCache,
+            [exam.id]: syncRecord,
+          },
+          officialUpdateAlerts: nextOfficialAlerts,
+        };
+      });
+
+      if (changes.length > 0) {
+        triggerMascot(
+          'celebrating',
+          `New official notice found for ${exam.shortName}! Updated automatically.`,
+          6500,
+        );
+      } else if (!isBackground) {
+        triggerMascot(
+          'pointing',
+          `Verified ${exam.shortName} against official notices — dates & rules are up to date!`,
+          4200,
+        );
+      }
+    },
+    onSyncError: (exam, _msg, isBackground) => {
+      if (!isBackground) {
+        triggerMascot(
+          'holding',
+          `Could not reach ${exam.shortName}'s official portal right now — keeping your last verified data!`,
+          4800,
+        );
+      }
+    },
+  });
+
+  // Live eligibility count across all 360+ roles
+  const eligibleCareersCount = useMemo(() => {
+    return ALL_CAREERS.filter((c) => evaluateCareerEligibility(state.profile, c).eligible).length;
+  }, [state.profile]);
+
+  // Live countdown alerts (30d / 7d / 1d) + official sync notices + any live preview test alerts
+  const alerts: AlertNotification[] = useMemo(() => {
+    const autoAlerts = generateExamAlerts({
+      exams,
+      examCart: state.examCart,
+      decisions: state.decisions,
+      appliedNotes: state.appliedNotes,
+      readAlertIds: state.readAlertIds,
+      dismissedAlertIds: state.dismissedAlertIds,
+    });
+    const officialAlerts = state.officialUpdateAlerts
+      .filter((a) => !state.dismissedAlertIds.includes(a.id))
+      .map((a) => ({
+        ...a,
+        read: state.readAlertIds.includes(a.id) || a.read,
+      }));
+    const customAlerts = state.customTestAlerts
+      .filter((a) => !state.dismissedAlertIds.includes(a.id))
+      .map((a) => ({
+        ...a,
+        read: state.readAlertIds.includes(a.id) || a.read,
+      }));
+    return [...officialAlerts, ...customAlerts, ...autoAlerts];
+  }, [
+    exams,
+    state.examCart,
+    state.decisions,
+    state.appliedNotes,
+    state.readAlertIds,
+    state.dismissedAlertIds,
+    state.officialUpdateAlerts,
+    state.customTestAlerts,
+  ]);
 
   // Navigation & Auth Helpers
   const enterAppDirect = useCallback(
@@ -351,11 +456,6 @@ export default function App() {
         tip: 'Here are your saved decisions, exam cart countdowns, and applied notes.',
         pose: 'holding',
       },
-      admin: {
-        label: 'Admin Editor',
-        tip: 'Verification studio ready — admins can edit live dates & tree marks.',
-        pose: 'holding',
-      },
     };
 
     const meta = tabMeta[tab];
@@ -378,16 +478,111 @@ export default function App() {
   };
 
   const handleUpdateProfile = (profile: UserProfile) => {
+    const categoryChanged = profile.category !== state.profile.category;
     setState((prev) => ({ ...prev, profile }));
-    triggerMascot(
-      'holding',
-      `Eligibility updated for Age ${profile.age} · ${profile.qualification} · ${profile.category}.`,
-      4000,
-    );
+
+    if (categoryChanged) {
+      let focusName = 'UPSC CSE';
+      let focusPolicy = getAttemptsPolicyForExam(
+        exams.find((e) => e.id === 'upsc-cse') ?? exams[0],
+      );
+
+      if (activeTab === 'exams-to-jobs') {
+        const activeExam = exams.find((e) => e.id === selectedExamId) ?? exams[0];
+        if (activeExam) {
+          focusName = activeExam.shortName;
+          focusPolicy = getAttemptsPolicyForExam(activeExam);
+        }
+      } else if (activeTab === 'jobs-to-exams') {
+        const activeCareer = ALL_CAREERS.find((c) => c.id === selectedCareerId);
+        if (activeCareer) {
+          const linked = resolveLinkedExam(activeCareer, exams);
+          focusName = linked ? linked.shortName : activeCareer.title;
+          focusPolicy = getAttemptsPolicyForCareer(activeCareer, linked);
+        }
+      }
+
+      const tip = buildCategorySwitchMascotTip(focusName, profile.category, focusPolicy);
+      triggerMascot('pointing', tip, 5200);
+    } else {
+      triggerMascot(
+        'holding',
+        `Eligibility updated for Age ${profile.age} · ${profile.qualification} · ${profile.category}.`,
+        4000,
+      );
+    }
+  };
+
+  const handleChangeUsedAttempts = (itemKey: string, nextUsed: number, label: string) => {
+    const prevUsed = state.usedAttempts[itemKey] ?? 0;
+    const sanitized = Math.max(0, Math.min(50, Math.floor(nextUsed)));
+    const nextUsedMap = {
+      ...state.usedAttempts,
+      [itemKey]: sanitized,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      usedAttempts: nextUsedMap,
+    }));
+
+    // Non-blocking mirror to Firestore user profile doc when signed in
+    if (authUser && !authUser.isGuest && db) {
+      void setDoc(
+        doc(db, 'users', authUser.uid),
+        { usedAttempts: nextUsedMap },
+        { merge: true },
+      ).catch(() => {
+        // Local vault already persisted; ignore offline/permission failures silently
+      });
+    }
+
+    // Check remaining attempts to give a smart, calm puppy tip
+    const matchingExam = exams.find((e) => e.id === itemKey);
+    const matchingCareer = ALL_CAREERS.find((c) => c.id === itemKey);
+    const policy = matchingExam
+      ? getAttemptsPolicyForExam(matchingExam)
+      : matchingCareer
+        ? getAttemptsPolicyForCareer(matchingCareer, resolveLinkedExam(matchingCareer, exams))
+        : null;
+
+    if (policy) {
+      const calc = calculatePersonalAttempts({
+        policy,
+        age: state.profile.age,
+        category: state.profile.category,
+        usedAttempts: sanitized,
+        examOrRoleName: label,
+      });
+      if (calc.isExhausted && sanitized > prevUsed) {
+        triggerMascot(
+          'alert',
+          `0 attempts left for ${label} at ${sanitized} used. Reminder: Just applying without sitting the exam doesn't count as an attempt!`,
+          6000,
+        );
+        return;
+      }
+    }
+
+    if (sanitized > prevUsed) {
+      triggerMascot(
+        'holding',
+        "Reminder: Just applying without sitting the exam doesn't count as an attempt!",
+        5500,
+      );
+    } else if (sanitized < prevUsed) {
+      triggerMascot(
+        'pointing',
+        `Updated attempts used for ${label} to ${sanitized}.`,
+        3600,
+      );
+    }
   };
 
   const handleSelectCareer = (career: CareerRole) => {
     setSelectedCareerId(career.id);
+    const linked = resolveLinkedExam(career, exams);
+    if (linked) void checkExamIfStale(linked.id);
     triggerMascot(
       'pointing',
       `Viewing ${career.title} roadmap — click any exam node to open its full flowchart!`,
@@ -402,6 +597,7 @@ export default function App() {
     openView: () => void,
   ) => {
     const exam = exams.find((e) => e.id === examId);
+    if (exam) void checkExamIfStale(exam.id);
     const tip =
       mascotTip ??
       `Opened ${exam?.shortName ?? stageTitle}'s complete exam flowchart and syllabus!`;
@@ -425,12 +621,14 @@ export default function App() {
 
   const handleSelectExam = (exam: ExamRecord) => {
     setSelectedExamId(exam.id);
-    triggerMascot('pointing', `Exploring ${exam.shortName} — check unlocked jobs and sample questions below!`);
+    void checkExamIfStale(exam.id);
+    triggerMascot('pointing', `Exploring ${exam.shortName} — check unlocked jobs, attempts, and sample questions below!`);
   };
 
   const handleOpenExam = (examId: string) => {
     setSelectedExamId(examId);
     setActiveTab('exams-to-jobs');
+    void checkExamIfStale(examId);
     triggerMascot('pulling', 'Opened the full exam dossier and vertical flowchart!');
   };
 
@@ -438,6 +636,8 @@ export default function App() {
     setSelectedCategoryId(career.categoryId);
     setSelectedCareerId(career.id);
     setActiveTab('jobs-to-exams');
+    const linked = resolveLinkedExam(career, exams);
+    if (linked) void checkExamIfStale(linked.id);
     triggerMascot('pointing', `Viewing ${career.title} — scroll for its Career-Journey Flowchart.`);
   };
 
@@ -590,53 +790,6 @@ export default function App() {
       dismissedAlertIds: prev.dismissedAlertIds.includes(id)
         ? prev.dismissedAlertIds
         : [...prev.dismissedAlertIds, id],
-    }));
-  };
-
-  const handleFlagOutdated = (
-    targetType: 'career' | 'exam',
-    targetId: string,
-    targetTitle: string,
-    note: string,
-  ) => {
-    setState((prev) => ({
-      ...prev,
-      flaggedIssues: [
-        {
-          id: `flag-${Date.now()}`,
-          targetType,
-          targetId,
-          targetTitle,
-          note,
-          createdAt: new Date().toISOString().slice(0, 10),
-          resolved: false,
-        },
-        ...prev.flaggedIssues,
-      ],
-    }));
-    triggerMascot('holding', 'Flag logged for the Admin Editor review queue!');
-  };
-
-  const handleSaveExamOverride = (examId: string, patch: Partial<ExamRecord>) => {
-    setState((prev) => ({
-      ...prev,
-      examOverrides: {
-        ...prev.examOverrides,
-        [examId]: {
-          ...(prev.examOverrides[examId] ?? {}),
-          ...patch,
-        },
-      },
-    }));
-    triggerMascot('holding', 'Exam record updated & Last Verified badge refreshed!');
-  };
-
-  const handleResolveFlag = (flagId: string) => {
-    setState((prev) => ({
-      ...prev,
-      flaggedIssues: prev.flaggedIssues.map((f) =>
-        f.id === flagId ? { ...f, resolved: true } : f,
-      ),
     }));
   };
 
@@ -828,6 +981,10 @@ export default function App() {
             decisions={state.decisions}
             appliedNotes={state.appliedNotes}
             examCart={state.examCart}
+            usedAttempts={state.usedAttempts}
+            officialSyncCache={state.officialSyncCache}
+            syncStates={syncStates}
+            syncErrors={syncErrors}
             onSelectCategory={(catId) => {
               setSelectedCategoryId(catId);
               if (catId !== 'all') {
@@ -842,7 +999,8 @@ export default function App() {
             onDeleteNote={handleDeleteNote}
             onToggleExamCart={handleToggleExamCart}
             onOpenExam={handleOpenExam}
-            onFlagOutdated={handleFlagOutdated}
+            onChangeUsedAttempts={handleChangeUsedAttempts}
+            onSyncExamNow={(examId) => void syncExamNow(examId)}
             onHoverIneligible={handleHoverIneligible}
             onFlowchartNodeInspect={handleFlowchartNodeInspect}
             onExpandFlowchart={handleExpandFlowchart}
@@ -859,6 +1017,10 @@ export default function App() {
             decisions={state.decisions}
             appliedNotes={state.appliedNotes}
             examCart={state.examCart}
+            usedAttempts={state.usedAttempts}
+            officialSyncCache={state.officialSyncCache}
+            syncStates={syncStates}
+            syncErrors={syncErrors}
             onSelectExam={handleSelectExam}
             onSearchActive={handleSearchActive}
             onSetDecision={handleSetDecision}
@@ -866,7 +1028,8 @@ export default function App() {
             onDeleteNote={handleDeleteNote}
             onToggleExamCart={handleToggleExamCart}
             onSelectUnlockedCareer={handleOpenCareerFromAnywhere}
-            onFlagOutdated={handleFlagOutdated}
+            onChangeUsedAttempts={handleChangeUsedAttempts}
+            onSyncExamNow={(examId) => void syncExamNow(examId)}
             onHoverIneligible={handleHoverIneligible}
             onFlowchartNodeInspect={handleFlowchartNodeInspect}
             onExpandFlowchart={handleExpandFlowchart}
@@ -898,34 +1061,12 @@ export default function App() {
             examCart={state.examCart}
             decisions={state.decisions}
             appliedNotes={state.appliedNotes}
+            usedAttempts={state.usedAttempts}
             onRemoveFromCart={handleToggleExamCart}
             onOpenExam={handleOpenExam}
             onOpenCareer={handleOpenCareerFromAnywhere}
             onSetDecision={handleSetDecision}
             onDeleteNote={handleDeleteNote}
-          />
-        )}
-
-        {activeTab === 'admin' && (
-          <AdminEditorView
-            exams={exams}
-            flaggedIssues={state.flaggedIssues}
-            authUser={authUser}
-            onRequestSignIn={() => handleOpenAuth('signin')}
-            onFlagOutdated={handleFlagOutdated}
-            onSaveExamOverride={handleSaveExamOverride}
-            onResolveFlag={handleResolveFlag}
-            onStartOfficialScan={() =>
-              triggerMascot('curious', 'Sniffing official portals for recent exam date or rule updates...', 15000)
-            }
-            onFinishOfficialScan={(found) =>
-              triggerMascot(
-                found > 0 ? 'holding' : 'peeking',
-                found > 0
-                  ? `Found ${found} proposed official update(s) — review side-by-side before approving!`
-                  : 'Official scan finished.',
-              )
-            }
           />
         )}
       </main>

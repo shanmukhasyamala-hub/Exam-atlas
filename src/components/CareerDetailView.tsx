@@ -5,7 +5,6 @@ import {
   Briefcase,
   CheckCircle2,
   ExternalLink,
-  Flag,
   ShoppingBag,
   Sun,
   XCircle,
@@ -15,15 +14,20 @@ import type {
   CareerRole,
   DecisionStatus,
   EligibilityResult,
+  ExamOfficialSyncRecord,
   ExamRecord,
   UserProfile,
 } from '../types/atlas';
+import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import { getAttemptsPolicyForCareer } from '../utils/attempts';
 import { buildCareerJourneyBlueprint } from '../utils/careerJourney';
 import { evaluateEligibility } from '../utils/eligibility';
 import { AppliedNotePanel } from './AppliedNotePanel';
+import { AttemptsCalculatorTable, AttemptsCompactBadge } from './AttemptsSection';
 import { CareerJourneyFlowchart } from './CareerJourneyFlowchart';
 import { ExamDrillDownView } from './ExamDrillDownView';
 import type { ActiveRealityCheck } from './ExamFlowchart';
+import { OfficialSyncBadge } from './OfficialSyncBadge';
 import { SampleQuestionsPanel } from './SampleQuestionsPanel';
 
 interface CareerDetailViewProps {
@@ -35,12 +39,17 @@ interface CareerDetailViewProps {
   decision?: DecisionStatus;
   appliedNotes: Record<string, AppliedNote>;
   examCart: string[];
+  usedAttempts: Record<string, number>;
+  officialSyncCache: Record<string, ExamOfficialSyncRecord>;
+  syncStates: Record<string, ExamSyncUiState>;
+  syncErrors: Record<string, string>;
   onSetDecision: (itemId: string, status: DecisionStatus | undefined) => void;
   onSaveNote: (note: AppliedNote) => void;
   onDeleteNote: (itemId: string) => void;
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onOpenExam: (examId: string) => void;
-  onFlagOutdated: (targetType: 'career' | 'exam', targetId: string, targetTitle: string, note: string) => void;
+  onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
+  onSyncExamNow: (examId: string) => void;
   onHoverIneligible?: (suggestion: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
@@ -64,20 +73,22 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
   decision,
   appliedNotes,
   examCart,
+  usedAttempts,
+  officialSyncCache,
+  syncStates,
+  syncErrors,
   onSetDecision,
   onSaveNote,
   onDeleteNote,
   onToggleExamCart,
   onOpenExam,
-  onFlagOutdated,
+  onChangeUsedAttempts,
+  onSyncExamNow,
   onHoverIneligible,
   onFlowchartNodeInspect,
   onExpandFlowchart,
   onJourneyExamDrillDown,
 }) => {
-  const [flagOpen, setFlagOpen] = useState(false);
-  const [flagNote, setFlagNote] = useState('');
-  const [flagSent, setFlagSent] = useState(false);
   const [drillDownExamId, setDrillDownExamId] = useState<string | null>(null);
 
   // Reset inline exam drill-down whenever the user selects a different job
@@ -95,18 +106,17 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
     [drillDownExamId, exams],
   );
 
+  const careerAttemptsPolicy = useMemo(
+    () => getAttemptsPolicyForCareer(career, linkedExam),
+    [career, linkedExam],
+  );
+
+  const attemptTrackingKey = linkedExam?.id ?? career.id;
+  const attemptTrackingName = linkedExam?.shortName ?? career.title;
+  const currentUsedAttempts = usedAttempts[attemptTrackingKey] ?? 0;
+
   const appliedNote = appliedNotes[career.id];
   const isLinkedExamInCart = linkedExam ? examCart.includes(linkedExam.id) : false;
-
-  const handleSubmitFlag = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!flagNote.trim()) return;
-    onFlagOutdated('career', career.id, career.title, flagNote.trim());
-    setFlagNote('');
-    setFlagOpen(false);
-    setFlagSent(true);
-    setTimeout(() => setFlagSent(false), 3000);
-  };
 
   const handleDrillDownClick = (
     examId: string,
@@ -133,13 +143,20 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
       <ExamDrillDownView
         career={career}
         exam={drillDownExam}
+        profile={profile}
         eligibility={drillEligibility}
         appliedNote={appliedNotes[drillDownExam.id]}
         isInCart={examCart.includes(drillDownExam.id)}
+        usedAttempts={usedAttempts}
+        syncState={syncStates[drillDownExam.id]}
+        syncRecord={officialSyncCache[drillDownExam.id]}
+        syncError={syncErrors[drillDownExam.id]}
         onBackToRoadmap={() => setDrillDownExamId(null)}
         onToggleExamCart={onToggleExamCart}
         onSaveNote={onSaveNote}
         onDeleteNote={onDeleteNote}
+        onChangeUsedAttempts={onChangeUsedAttempts}
+        onSyncExamNow={onSyncExamNow}
         onFlowchartNodeInspect={onFlowchartNodeInspect}
         onExpandFlowchart={onExpandFlowchart}
       />
@@ -150,21 +167,15 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
     <article className="space-y-6">
       {/* Main Handbook Card */}
       <div className="bg-[#FFFFFF] border border-[#E2DDD3] rounded-xl p-5 sm:p-7">
-        {/* Clean unboxed top metadata kicker */}
+        {/* Clean unboxed top metadata kicker + Official Sync Engine status */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#52606D] mb-2">
           <div className="flex flex-wrap items-center gap-2">
             <span>{career.categoryName}</span>
             <span aria-hidden="true">·</span>
             <span>{career.sector}</span>
-            {linkedExam && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">Last Verified: {linkedExam.lastVerified}</span>
-              </>
-            )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {appliedNote?.hasApplied && (
               <span className="inline-flex items-center gap-1 bg-[#E3EADD] text-[#2C4A2E] text-xs font-medium px-2.5 py-0.5 rounded">
                 <BookmarkCheck className="w-3.5 h-3.5" />
@@ -191,6 +202,26 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
               <span>{eligibility.statusLabel}</span>
             </span>
           </div>
+        </div>
+
+        {/* Official Sync Pill + Personalized Attempts Pill */}
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          {linkedExam && (
+            <OfficialSyncBadge
+              exam={linkedExam}
+              syncState={syncStates[linkedExam.id]}
+              syncRecord={officialSyncCache[linkedExam.id]}
+              syncError={syncErrors[linkedExam.id]}
+              onSyncNow={onSyncExamNow}
+            />
+          )}
+          <AttemptsCompactBadge
+            policy={careerAttemptsPolicy}
+            profile={profile}
+            usedAttempts={currentUsedAttempts}
+            examOrRoleName={attemptTrackingName}
+            size="sm"
+          />
         </div>
 
         <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1C2A39]">
@@ -412,45 +443,11 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
                   </a>
                 </dd>
               </div>
-              <div className="mt-3 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setFlagOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs text-[#52606D] hover:text-[#8C2D32] cursor-pointer"
-                >
-                  <Flag className="w-3.5 h-3.5" />
-                  <span>Flag Outdated Info</span>
-                </button>
-                {flagSent && (
-                  <span className="text-xs text-[#2C4A2E] font-medium">
-                    Flagged for Admin Review
-                  </span>
-                )}
-              </div>
+              <p className="mt-2 text-[11px] text-[#52606D]">
+                Auto-verified via Official Sync Engine against government recruitment notices.
+              </p>
             </div>
           </dl>
-
-          {flagOpen && (
-            <form
-              onSubmit={handleSubmitFlag}
-              className="mt-4 p-3.5 rounded-lg bg-[#F9F7F2] border border-[#E2DDD3] flex flex-col sm:flex-row gap-2"
-            >
-              <input
-                type="text"
-                required
-                value={flagNote}
-                onChange={(e) => setFlagNote(e.target.value)}
-                placeholder="What changed? (e.g., age cap updated, new pay matrix, changed website)"
-                className="flex-1 rounded-lg border border-[#E2DDD3] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#1C2A39]"
-              />
-              <button
-                type="submit"
-                className="px-3.5 py-1.5 rounded-lg bg-[#1C2A39] text-[#FFFFFF] text-xs font-medium whitespace-nowrap cursor-pointer"
-              >
-                Submit Flag
-              </button>
-            </form>
-          )}
         </div>
 
         {/* Personal Applied Notes Panel */}
@@ -465,6 +462,16 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
           />
         </div>
       </div>
+
+      {/* Category-Wise Attempt Limits & Personal Attempts Calculator */}
+      <AttemptsCalculatorTable
+        itemKey={attemptTrackingKey}
+        examOrRoleName={attemptTrackingName}
+        policy={careerAttemptsPolicy}
+        profile={profile}
+        usedAttempts={currentUsedAttempts}
+        onChangeUsedAttempts={onChangeUsedAttempts}
+      />
 
       {/* Interactive Multi-Stage Career-Journey Flowchart (for EVERY job in Jobs to Exams) */}
       <CareerJourneyFlowchart

@@ -1,6 +1,7 @@
 import type { ExamRecord } from '../types/atlas';
+import { getAttemptsPolicyForExam } from '../utils/attempts';
 
-export const INITIAL_EXAMS: ExamRecord[] = [
+const RAW_INITIAL_EXAMS: ExamRecord[] = [
   {
     id: 'upsc-cse',
     shortName: 'UPSC CSE',
@@ -2536,4 +2537,116 @@ export const INITIAL_EXAMS: ExamRecord[] = [
       },
     ],
   },
+  {
+    id: 'sbi-po',
+    shortName: 'SBI PO',
+    name: 'State Bank of India Probationary Officer (SBI PO)',
+    conductingBody: 'State Bank of India (Central Recruitment & Promotion Dept.)',
+    categoryIds: ['banking-finance'],
+    sector: 'Government',
+    frequency: 'Annual',
+    registrationDeadline: '2027-07-15',
+    examDate: '2027-09-12',
+    applicationFee: '₹750 (General/EWS/OBC) · Nil (SC/ST/PwBD)',
+    eligibility: {
+      minAge: 21,
+      maxAge: 30,
+      obcRelaxation: 3,
+      scStRelaxation: 5,
+      minQualification: 'Graduate (Any)',
+      allowsFinalYear: true,
+      qualificationNote: 'Graduation in any discipline (final-year students eligible provisionally).',
+    },
+    passingCriteria: 'Clear Prelims cutoff (qualifying), Mains (250 marks) + Psychometric Test, Group Exercise & Interview (50 marks) normalized to 100.',
+    syllabusSummary: 'Prelims (English, Quant, Reasoning) -> Mains (Reasoning & Computer, Data Analysis, General/Economy/Banking Awareness, English + Descriptive Essay/Letter) -> Psychometric Test + Group Exercise & Personal Interview.',
+    attemptsLimit: 'General/EWS: 6 · OBC: 9 · SC/ST: Unlimited (only Mains appearances count)',
+    officialWebsite: 'https://sbi.co.in/web/careers',
+    lastVerified: '2026-12-30',
+    overview: 'India’s premier public-sector bank officer exam with fast-track promotions, leased accommodation in metros, and international posting opportunities across SBI branches.',
+    unlockedJobIds: ['bank-po', 'credit-manager', 'treasury-dealer'],
+    unlockedJobLabels: ['SBI Probationary Officer (Scale I)', 'Branch Manager (Fast-Track)', 'Credit & Treasury Officer'],
+    flowchart: [
+      {
+        id: 'sbipo-s1',
+        stepNumber: 1,
+        title: 'Phase I — Preliminary Exam (Online)',
+        subtitle: '100 Questions • 100 Marks • 60 Minutes (20 min sectional timer)',
+        durationOrWeight: 'Qualifying only (Does NOT count as an attempt)',
+        layout: 'single',
+        realityCheckIcon: 'clock',
+        realityCheckTitle: 'Prelims Does Not Count Against Attempt Cap',
+        realityCheckText: 'Only appearing in SBI PO Mains counts toward your category attempt limit (General/EWS: 6, OBC: 9, SC/ST: Unlimited). Prelims has no sectional cutoff — only overall cutoff.',
+        passRateNote: '~10x vacancies shortlisted for Mains',
+      },
+      {
+        id: 'sbipo-s2',
+        stepNumber: 2,
+        title: 'Phase II — Mains Exam (Objective + Descriptive)',
+        subtitle: '200 Marks Objective (3 hrs) + 50 Marks Descriptive Typing (30 min)',
+        durationOrWeight: '75% weightage in final merit • Counts as 1 attempt',
+        layout: 'side-by-side',
+        subPapers: [
+          {
+            title: 'Objective Test (200 Marks)',
+            meta: '4 Sections • 180 Minutes',
+            details: 'Reasoning & Computer (50), Data Analysis & Interpretation (50), Economy/Banking Awareness (60), English (40).',
+            badge: 'Merit',
+          },
+          {
+            title: 'Descriptive Test (50 Marks)',
+            meta: '30 Minutes • Typed on PC',
+            details: 'Email/Report/Situation Analysis/Précis writing evaluated right after objective submission.',
+            badge: 'Merit',
+          },
+        ],
+        realityCheckIcon: 'alert',
+        realityCheckTitle: 'Data Interpretation Difficulty Spike',
+        realityCheckText: 'SBI PO Mains Data Analysis & Interpretation is substantially tougher than IBPS PO; accuracy under negative marking (-0.25) beats raw speed.',
+        passRateNote: '~3x vacancies shortlisted for Phase III',
+      },
+      {
+        id: 'sbipo-s3',
+        stepNumber: 3,
+        title: 'Phase III — Psychometric Test, Group Exercise & Interview',
+        subtitle: 'Group Exercise (20 Marks) + Personal Interview (30 Marks)',
+        durationOrWeight: '25% weightage in final merit',
+        layout: 'single',
+        realityCheckIcon: 'target',
+        realityCheckTitle: 'Psychometric Profile Feeds Interview Panel',
+        realityCheckText: 'Your Psychometric Test responses are shared with the interview panel to assess leadership, ethics, and branch stress resilience.',
+      },
+      {
+        id: 'sbipo-s4',
+        stepNumber: 4,
+        title: 'Final Merit List & JMGS-I Joining',
+        subtitle: 'Mains (75%) + Phase III (25%) Normalized to 100',
+        durationOrWeight: '2-year probation • ~₹18–20 LPA CTC in metros',
+        layout: 'single',
+        realityCheckIcon: 'award',
+        realityCheckTitle: 'Fast-Track Leadership Track',
+        realityCheckText: 'Strong performers reach Deputy Manager / Chief Manager rapidly, with generous leased housing and medical benefits.',
+      },
+    ],
+    sampleQuestions: [
+      {
+        id: 'sbipo-q1',
+        stageTag: 'Mains · Banking & Economy Awareness',
+        question: 'Which committee’s recommendations led to the formal adoption of Flexible Inflation Targeting (4% ± 2%) by the Reserve Bank of India?',
+        options: [
+          'Narasimham Committee',
+          'Urjit Patel Committee',
+          'Bimal Jalan Committee',
+          'Nachiket Mor Committee',
+        ],
+        correctIndex: 1,
+        whyExplanation: 'The Urjit Patel Committee (2014) recommended CPI-based flexible inflation targeting of 4% (±2%), which was codified into the RBI Act in 2016.',
+      },
+    ],
+  },
 ];
+
+export const INITIAL_EXAMS: ExamRecord[] = RAW_INITIAL_EXAMS.map((exam) => ({
+  ...exam,
+  attemptsPolicy: getAttemptsPolicyForExam(exam),
+}));
+

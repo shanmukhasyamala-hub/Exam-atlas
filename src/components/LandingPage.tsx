@@ -330,9 +330,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     >
                       <option value="General">General</option>
                       <option value="EWS">EWS</option>
-                      <option value="OBC">OBC (+3 yrs)</option>
+                      <option value="OBC">OBC (NCL, +3 yrs)</option>
                       <option value="SC">SC (+5 yrs)</option>
                       <option value="ST">ST (+5 yrs)</option>
+                      <option value="PwBD_UR_EWS">PwBD (Gen/EWS)</option>
+                      <option value="PwBD_OBC">PwBD (OBC)</option>
+                      <option value="PwBD_SC_ST">PwBD (SC/ST)</option>
                     </select>
                   </label>
                   <label className="block col-span-2">

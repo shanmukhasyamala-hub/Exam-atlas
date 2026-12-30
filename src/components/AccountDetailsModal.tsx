@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { LogOut, Mail, Phone, ShieldCheck, User, X } from 'lucide-react';
+import { LogOut, Mail, Phone, User, X } from 'lucide-react';
 import type { AuthUser, UserProfile } from '../types/atlas';
-import { getUserInitials, isAdminUser } from '../utils/authClient';
+import { getUserInitials } from '../utils/authClient';
 
 interface AccountDetailsModalProps {
   open: boolean;
@@ -36,7 +36,6 @@ export const AccountDetailsModal: React.FC<AccountDetailsModalProps> = ({
 
   if (!open || typeof document === 'undefined') return null;
 
-  const isAdmin = isAdminUser(user);
   const providerLabel =
     user.provider === 'google'
       ? 'Google Account'
@@ -121,13 +120,6 @@ export const AccountDetailsModal: React.FC<AccountDetailsModalProps> = ({
               <p className="text-[11px] text-[#52606D]">Tagged Decisions</p>
             </div>
           </div>
-
-          {isAdmin && (
-            <div className="flex items-center gap-2 rounded-lg bg-[#E3EADD] border border-[#B5CAA9] px-3 py-2 text-[#2C4A2E] font-medium">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Admin Editor Write Access Enabled</span>
-            </div>
-          )}
         </div>
 
         <div className="mt-5 pt-4 border-t border-[#E2DDD3] flex items-center justify-between gap-2">

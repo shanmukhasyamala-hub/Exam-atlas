@@ -4,11 +4,15 @@ import type {
   AppliedNote,
   CareerRole,
   DecisionStatus,
+  ExamOfficialSyncRecord,
   ExamRecord,
   UserProfile,
 } from '../types/atlas';
+import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import { getAttemptsPolicyForExam } from '../utils/attempts';
 import { evaluateEligibility } from '../utils/eligibility';
 import { computeExamCountdown } from '../utils/countdown';
+import { AttemptsCompactBadge } from './AttemptsSection';
 import { ExamDetailView } from './ExamDetailView';
 import type { ActiveRealityCheck } from './ExamFlowchart';
 
@@ -20,6 +24,10 @@ interface ExamsToJobsViewProps {
   decisions: Record<string, DecisionStatus>;
   appliedNotes: Record<string, AppliedNote>;
   examCart: string[];
+  usedAttempts: Record<string, number>;
+  officialSyncCache: Record<string, ExamOfficialSyncRecord>;
+  syncStates: Record<string, ExamSyncUiState>;
+  syncErrors: Record<string, string>;
   onSelectExam: (exam: ExamRecord) => void;
   onSearchActive?: (query: string) => void;
   onSetDecision: (itemId: string, status: DecisionStatus | undefined) => void;
@@ -27,7 +35,8 @@ interface ExamsToJobsViewProps {
   onDeleteNote: (itemId: string) => void;
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onSelectUnlockedCareer: (career: CareerRole) => void;
-  onFlagOutdated: (targetType: 'career' | 'exam', targetId: string, targetTitle: string, note: string) => void;
+  onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
+  onSyncExamNow: (examId: string) => void;
   onHoverIneligible?: (suggestion: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
@@ -41,6 +50,10 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
   decisions,
   appliedNotes,
   examCart,
+  usedAttempts,
+  officialSyncCache,
+  syncStates,
+  syncErrors,
   onSelectExam,
   onSearchActive,
   onSetDecision,
@@ -48,7 +61,8 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
   onDeleteNote,
   onToggleExamCart,
   onSelectUnlockedCareer,
-  onFlagOutdated,
+  onChangeUsedAttempts,
+  onSyncExamNow,
   onHoverIneligible,
   onFlowchartNodeInspect,
   onExpandFlowchart,
@@ -114,6 +128,7 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
             const cd = computeExamCountdown(exam);
             const inCart = examCart.includes(exam.id);
             const isApplied = appliedNotes[exam.id]?.hasApplied;
+            const policy = getAttemptsPolicyForExam(exam);
 
             return (
               <button
@@ -171,6 +186,15 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
                     </span>
                   )}
                 </div>
+
+                <div className="mt-1.5">
+                  <AttemptsCompactBadge
+                    policy={policy}
+                    profile={profile}
+                    usedAttempts={usedAttempts[exam.id] ?? 0}
+                    examOrRoleName={exam.shortName}
+                  />
+                </div>
               </button>
             );
           })}
@@ -181,17 +205,23 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
       <div className="lg:col-span-8 min-w-0">
         <ExamDetailView
           exam={activeExam}
+          profile={profile}
           eligibility={activeEligibility}
           unlockedCareers={unlockedCareers}
           decision={decisions[activeExam.id]}
           appliedNote={appliedNotes[activeExam.id]}
           inCart={examCart.includes(activeExam.id)}
+          usedAttempts={usedAttempts[activeExam.id] ?? 0}
+          syncState={syncStates[activeExam.id]}
+          syncRecord={officialSyncCache[activeExam.id]}
+          syncError={syncErrors[activeExam.id]}
           onSetDecision={onSetDecision}
           onSaveNote={onSaveNote}
           onDeleteNote={onDeleteNote}
           onToggleExamCart={onToggleExamCart}
           onSelectUnlockedCareer={onSelectUnlockedCareer}
-          onFlagOutdated={onFlagOutdated}
+          onChangeUsedAttempts={onChangeUsedAttempts}
+          onSyncExamNow={onSyncExamNow}
           onHoverIneligible={onHoverIneligible}
           onFlowchartNodeInspect={onFlowchartNodeInspect}
           onExpandFlowchart={onExpandFlowchart}

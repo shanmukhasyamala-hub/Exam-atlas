@@ -15,8 +15,10 @@ import type {
   ExamRecord,
   UserProfile,
 } from '../types/atlas';
+import { getAttemptsPolicyForExam } from '../utils/attempts';
 import { computeExamCountdown, formatReadableDate } from '../utils/countdown';
 import { evaluateEligibility } from '../utils/eligibility';
+import { AttemptsCompactBadge } from './AttemptsSection';
 
 interface MyDecisionsCartViewProps {
   exams: ExamRecord[];
@@ -25,6 +27,7 @@ interface MyDecisionsCartViewProps {
   examCart: string[];
   decisions: Record<string, DecisionStatus>;
   appliedNotes: Record<string, AppliedNote>;
+  usedAttempts: Record<string, number>;
   onRemoveFromCart: (examId: string) => void;
   onOpenExam: (examId: string) => void;
   onOpenCareer: (career: CareerRole) => void;
@@ -39,6 +42,7 @@ export const MyDecisionsCartView: React.FC<MyDecisionsCartViewProps> = ({
   examCart,
   decisions,
   appliedNotes,
+  usedAttempts,
   onRemoveFromCart,
   onOpenExam,
   onOpenCareer,
@@ -126,6 +130,15 @@ export const MyDecisionsCartView: React.FC<MyDecisionsCartViewProps> = ({
                       >
                         {elig.statusLabel}
                       </span>
+                    </div>
+
+                    <div className="mt-2.5">
+                      <AttemptsCompactBadge
+                        policy={getAttemptsPolicyForExam(exam)}
+                        profile={profile}
+                        usedAttempts={usedAttempts[exam.id] ?? 0}
+                        examOrRoleName={exam.shortName}
+                      />
                     </div>
 
                     {/* Dual Live Countdown */}

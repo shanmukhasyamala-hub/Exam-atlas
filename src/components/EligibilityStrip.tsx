@@ -26,7 +26,16 @@ const QUALIFICATIONS: QualificationLevel[] = [
   'Postgraduate',
 ];
 
-const CATEGORIES: ReservationCategory[] = ['General', 'EWS', 'OBC', 'SC', 'ST'];
+const CATEGORIES: Array<{ value: ReservationCategory; label: string }> = [
+  { value: 'General', label: 'General' },
+  { value: 'EWS', label: 'EWS' },
+  { value: 'OBC', label: 'OBC (NCL)' },
+  { value: 'SC', label: 'SC' },
+  { value: 'ST', label: 'ST' },
+  { value: 'PwBD_UR_EWS', label: 'PwBD (Gen/EWS)' },
+  { value: 'PwBD_OBC', label: 'PwBD (OBC)' },
+  { value: 'PwBD_SC_ST', label: 'PwBD (SC/ST)' },
+];
 
 const STREAMS: AcademicStream[] = [
   'Any',
@@ -47,6 +56,9 @@ export const EligibilityStrip: React.FC<EligibilityStripProps> = ({
 }) => {
   const [mobileExpanded, setMobileExpanded] = useState(false);
 
+  const currentCatLabel =
+    CATEGORIES.find((c) => c.value === profile.category)?.label ?? profile.category;
+
   return (
     <section
       id="eligibility-strip"
@@ -57,7 +69,7 @@ export const EligibilityStrip: React.FC<EligibilityStripProps> = ({
         {/* Compact mobile toggle header */}
         <div className="flex items-center justify-between md:hidden">
           <div className="text-xs text-[#1C2A39] font-medium tabular-nums">
-            About You: {profile.age} yrs · {profile.qualification} · {profile.category}
+            About You: {profile.age} yrs · {profile.qualification} · {currentCatLabel}
           </div>
           <button
             type="button"
@@ -124,6 +136,7 @@ export const EligibilityStrip: React.FC<EligibilityStripProps> = ({
               <span className="sr-only">Reservation Category</span>
               <select
                 aria-label="Reservation Category"
+                data-testid="eligibility-category-select"
                 value={profile.category}
                 onChange={(e) =>
                   onChange({
@@ -134,8 +147,8 @@ export const EligibilityStrip: React.FC<EligibilityStripProps> = ({
                 className="rounded-md border border-[#E2DDD3] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#1C2A39]"
               >
                 {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
+                  <option key={c.value} value={c.value}>
+                    {c.label}
                   </option>
                 ))}
               </select>
