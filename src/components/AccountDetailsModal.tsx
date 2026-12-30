@@ -67,9 +67,18 @@ export const AccountDetailsModal: React.FC<AccountDetailsModalProps> = ({
         </button>
 
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-full bg-[#1C2A39] text-[#FFFFFF] flex items-center justify-center font-serif font-bold text-base shrink-0">
-            {getUserInitials(user)}
-          </div>
+          {user.photoURL ? (
+            <img
+              src={user.photoURL}
+              alt={user.displayName}
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-full object-cover border border-[#E2DDD3] shrink-0"
+            />
+          ) : (
+            <div className="w-12 h-12 rounded-full bg-[#1C2A39] text-[#FFFFFF] flex items-center justify-center font-serif font-bold text-base shrink-0">
+              {getUserInitials(user)}
+            </div>
+          )}
           <div className="min-w-0">
             <h2 className="text-lg font-serif font-bold text-[#1C2A39] truncate">
               {user.displayName}

@@ -75,11 +75,16 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [photoError, setPhotoError] = useState(false);
   const bellWrapperRef = useRef<HTMLDivElement>(null);
   const profileWrapperRef = useRef<HTMLDivElement>(null);
 
   const unreadCount = alerts.filter((a) => !a.read).length;
   const isSignedIn = Boolean(authUser && !authUser.isGuest);
+
+  useEffect(() => {
+    setPhotoError(false);
+  }, [authUser?.photoURL]);
 
   useEffect(() => {
     if (!notifOpen && !profileOpen) return;
@@ -240,9 +245,19 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                 aria-haspopup="menu"
                 className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-lg border border-[#E2DDD3] bg-[#F9F7F2] hover:border-[#1C2A39] text-xs font-medium text-[#1C2A39] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span className="w-6 h-6 rounded-full bg-[#1C2A39] text-[#FFFFFF] text-[10px] font-bold flex items-center justify-center shrink-0">
-                  {getUserInitials(authUser)}
-                </span>
+                {authUser.photoURL && !photoError ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt={authUser.displayName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setPhotoError(true)}
+                    className="w-6 h-6 rounded-full object-cover border border-[#E2DDD3] shrink-0"
+                  />
+                ) : (
+                  <span className="w-6 h-6 rounded-full bg-[#1C2A39] text-[#FFFFFF] text-[10px] font-bold flex items-center justify-center shrink-0">
+                    {getUserInitials(authUser)}
+                  </span>
+                )}
                 <span className="hidden sm:inline max-w-[115px] truncate">
                   {authUser.displayName}
                 </span>

@@ -279,7 +279,10 @@ export const AdminEditorView: React.FC<AdminEditorViewProps> = ({
             </h2>
             <p className="mt-1.5 text-xs sm:text-sm text-[#52606D] leading-relaxed max-w-2xl">
               Editing official dates, fees, and flowchart structures is restricted to the configured
-              admin account (<code className="font-mono text-[#1C2A39]">{configuredAdminEmail}</code>
+              admin account (
+              <code className="font-mono text-[#1C2A39]">
+                {configuredAdminEmail || 'VITE_ADMIN_EMAIL'}
+              </code>
               ). Readers can review verification dates below and flag any outdated detail.
             </p>
           </div>

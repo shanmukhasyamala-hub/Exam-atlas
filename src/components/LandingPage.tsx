@@ -92,10 +92,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {isSignedIn && authUser ? (
               <>
                 <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2DDD3] bg-[#FFFFFF] text-xs font-medium text-[#1C2A39] whitespace-nowrap">
-                  <span className="w-5 h-5 rounded-full bg-[#1C2A39] text-[#FFFFFF] text-[10px] font-bold flex items-center justify-center">
-                    {getUserInitials(authUser)}
-                  </span>
-                  <span className="max-w-[110px] truncate">{authUser.displayName}</span>
+                  {authUser.photoURL ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt={authUser.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-5 h-5 rounded-full object-cover border border-[#E2DDD3] shrink-0"
+                    />
+                  ) : (
+                    <span className="w-5 h-5 rounded-full bg-[#1C2A39] text-[#FFFFFF] text-[10px] font-bold flex items-center justify-center">
+                      {getUserInitials(authUser)}
+                    </span>
+                  )}
+                  <span className="max-w-[120px] truncate">{authUser.displayName}</span>
                 </span>
                 <button
                   type="button"

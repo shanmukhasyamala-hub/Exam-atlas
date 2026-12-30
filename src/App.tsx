@@ -19,10 +19,11 @@ import { generateExamAlerts } from './utils/countdown';
 import { atlasRepository } from './utils/storage';
 import {
   createGuestUser,
-  loadPersistedAuthUser,
   loadUserVaultState,
-  savePersistedAuthUser,
+  purgeLegacyMockAuthStorage,
   saveUserVaultState,
+  signOutFirebase,
+  subscribeToFirebaseAuth,
 } from './utils/authClient';
 import { LandingPage } from './components/LandingPage';
 import { TopNavbar } from './components/TopNavbar';
@@ -52,12 +53,11 @@ export default function App() {
   const [selectedCareerId, setSelectedCareerId] = useState<string>('chartered-accountant');
   const [selectedExamId, setSelectedExamId] = useState<string>('upsc-cse');
 
-  // Auth session state (Google, Email/Password, Phone OTP, or Guest local preview)
-  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
-    const existing = loadPersistedAuthUser();
-    if (existing) return existing;
-    return shouldAutostartMainApp() ? createGuestUser() : null;
-  });
+  // Strict Firebase Auth state populated ONLY from onAuthStateChanged(auth, ...)
+  // Guest mode stays strictly separate as a read-only local session (never persisted as real auth)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() =>
+    shouldAutostartMainApp() ? createGuestUser() : null,
+  );
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
   const [accountDetailsOpen, setAccountDetailsOpen] = useState(false);
@@ -66,13 +66,28 @@ export default function App() {
     categoryId?: string;
   } | null>(null);
 
-  const [state, setState] = useState<PersistedAtlasState>(() => {
-    const existing = loadPersistedAuthUser();
-    if (existing && !existing.isGuest) {
-      return loadUserVaultState(existing.uid);
-    }
-    return atlasRepository.load();
-  });
+  const [state, setState] = useState<PersistedAtlasState>(() => atlasRepository.load());
+
+  // Subscribe strictly to real Firebase onAuthStateChanged(auth, ...) and purge any legacy mock sessions
+  useEffect(() => {
+    purgeLegacyMockAuthStorage();
+    const unsubscribe = subscribeToFirebaseAuth((fbUser) => {
+      if (fbUser) {
+        setAuthUser(fbUser);
+        const vault = loadUserVaultState(fbUser.uid);
+        setState({
+          ...vault,
+          profile: {
+            ...vault.profile,
+            name: fbUser.displayName,
+          },
+        });
+      } else {
+        setAuthUser((prev) => (prev?.isGuest ? prev : null));
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Free-roaming Labrador Puppy Companion state
   const [mascotPose, setMascotPose] = useState<MascotPose>('peeking');
@@ -258,8 +273,6 @@ export default function App() {
 
   const handleAuthSuccess = (user: AuthUser) => {
     setAuthUser(user);
-    savePersistedAuthUser(user);
-    // Load user's saved vault state (preserving their profile name cleanly)
     const vault = loadUserVaultState(user.uid);
     setState({
       ...vault,
@@ -277,7 +290,6 @@ export default function App() {
 
   const handleContinueAsGuest = (guestUser: AuthUser) => {
     setAuthUser(guestUser);
-    savePersistedAuthUser(guestUser);
     setState(atlasRepository.load());
     if (stage === 'landing' || pendingEntry) {
       enterAppDirect(pendingEntry ?? { tab: 'jobs-to-exams' });
@@ -285,15 +297,22 @@ export default function App() {
     }
     triggerMascot(
       'pointing',
-      'Browsing in Local Preview mode — sign in anytime from the top bar!',
+      'Browsing in Read-Only Local Guest mode — sign in anytime from the top bar!',
       4500,
     );
   };
 
-  const handleSignOut = () => {
-    savePersistedAuthUser(null);
+  const handleSignOut = async () => {
+    try {
+      await signOutFirebase();
+    } catch {
+      // Even if Firebase signOut throws on network disconnect, clear local UI session cleanly
+    }
+    setAccountDetailsOpen(false);
     setAuthUser(null);
+    setPendingEntry(null);
     setState(atlasRepository.load());
+    setStage('landing');
     triggerMascot('peeking', 'Signed out cleanly. You can sign back in anytime!', 4000);
   };
 

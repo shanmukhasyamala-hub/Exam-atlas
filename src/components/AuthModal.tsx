@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,15 +13,14 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../types/atlas';
 import {
-  createAccountWithEmailLocal,
+  createAccountWithEmailFirebase,
   createGuestUser,
-  DEMO_PHONE_OTP,
-  getConfiguredAdminEmail,
-  sendPasswordResetLocal,
-  sendPhoneOtpLocal,
-  signInWithEmailLocal,
-  signInWithGoogleLocal,
-  verifyPhoneOtpLocal,
+  formatFirebaseAuthError,
+  sendPasswordResetFirebase,
+  sendPhoneOtpFirebase,
+  signInWithEmailFirebase,
+  signInWithGoogleFirebase,
+  verifyPhoneOtpFirebase,
 } from '../utils/authClient';
 import { BrandLogo } from './BrandLogo';
 
@@ -33,6 +33,8 @@ interface AuthModalProps {
   onAuthActivity?: (tip: string) => void;
   onAuthError?: (message: string) => void;
 }
+
+const RECAPTCHA_CONTAINER_ID = 'exam-atlas-recaptcha-container';
 
 const GoogleGMark: React.FC = () => (
   <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
@@ -67,23 +69,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [methodTab, setMethodTab] = useState<'email' | 'phone'>('email');
   const [emailMode, setEmailMode] = useState<'signin' | 'signup'>(initialMode);
 
-  // Email fields
+  // Email & password fields
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Phone OTP fields
+  // Real Firebase Phone OTP state
   const [countryCode, setCountryCode] = useState('+91');
   const [phoneDigits, setPhoneDigits] = useState('');
   const [otpSentTo, setOtpSentTo] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [resendSeconds, setResendSeconds] = useState(0);
+  const confirmationRef = useRef<ConfirmationResult | null>(null);
+  const verifierRef = useRef<RecaptchaVerifier | null>(null);
 
-  // Feedback & loading
+  // Loading & feedback banners
   const [busyAction, setBusyAction] = useState<'google' | 'email' | 'phone' | 'reset' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const clearRecaptcha = () => {
+    if (verifierRef.current) {
+      try {
+        verifierRef.current.clear();
+      } catch {
+        // Ignore cleanup errors if already destroyed
+      }
+      verifierRef.current = null;
+    }
+    confirmationRef.current = null;
+  };
 
   useEffect(() => {
     if (open) {
@@ -91,9 +107,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMsg(null);
       setInfoMsg(null);
       onAuthActivity?.('Sign in with Google, Email, or Phone OTP to keep your Exam Cart synced.');
+    } else {
+      clearRecaptcha();
+      setOtpSentTo(null);
+      setOtpInput('');
+      setResendSeconds(0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialMode]);
+
+  useEffect(() => {
+    return () => {
+      clearRecaptcha();
+    };
+  }, []);
 
   // Countdown timer for Resend OTP
   useEffect(() => {
@@ -116,23 +143,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!open || typeof document === 'undefined') return null;
 
-  const reportError = (msg: string) => {
-    setErrorMsg(msg);
+  const reportError = (err: unknown) => {
+    const formatted = formatFirebaseAuthError(err);
+    setErrorMsg(formatted);
     setInfoMsg(null);
-    onAuthError?.(msg);
+    onAuthError?.(formatted);
   };
 
   const handleGoogleSignIn = async () => {
     setBusyAction('google');
     setErrorMsg(null);
     setInfoMsg(null);
-    onAuthActivity?.('Connecting with Google...');
+    onAuthActivity?.('Opening Google Sign-In popup...');
     try {
-      const user = await signInWithGoogleLocal();
+      const user = await signInWithGoogleFirebase();
       onAuthSuccess(user);
       onClose();
-    } catch {
-      reportError('Google sign-in could not be completed. Please try again.');
+    } catch (err: unknown) {
+      reportError(err);
     } finally {
       setBusyAction(null);
     }
@@ -144,21 +172,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMsg(null);
     setInfoMsg(null);
     onAuthActivity?.(
-      emailMode === 'signup' ? 'Creating your private Exam Atlas account...' : 'Verifying your credentials...',
+      emailMode === 'signup'
+        ? 'Creating your Exam Atlas account...'
+        : 'Signing in with Firebase Auth...',
     );
 
     try {
-      const res =
+      const user =
         emailMode === 'signup'
-          ? await createAccountWithEmailLocal(fullName, email, password)
-          : await signInWithEmailLocal(email, password);
-
-      if (res.error || !res.user) {
-        reportError(res.error ?? 'Could not sign in. Please check your details.');
-      } else {
-        onAuthSuccess(res.user);
-        onClose();
-      }
+          ? await createAccountWithEmailFirebase(fullName, email, password)
+          : await signInWithEmailFirebase(email, password);
+      onAuthSuccess(user);
+      onClose();
+    } catch (err: unknown) {
+      reportError(err);
     } finally {
       setBusyAction(null);
     }
@@ -169,13 +196,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMsg(null);
     setInfoMsg(null);
     try {
-      const res = await sendPasswordResetLocal(email);
-      if (!res.ok) {
-        reportError(res.message);
-      } else {
-        setInfoMsg(res.message);
-        onAuthActivity?.('Password reset link dispatched! Check your inbox.');
-      }
+      const msg = await sendPasswordResetFirebase(email);
+      setInfoMsg(msg);
+      onAuthActivity?.('Password reset link sent to your email.');
+    } catch (err: unknown) {
+      reportError(err);
     } finally {
       setBusyAction(null);
     }
@@ -186,20 +211,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusyAction('phone');
     setErrorMsg(null);
     setInfoMsg(null);
-    onAuthActivity?.('Sending 6-digit SMS verification OTP...');
+    onAuthActivity?.('Sending SMS verification OTP via Firebase Auth...');
     try {
-      const res = await sendPhoneOtpLocal(countryCode, phoneDigits);
-      if (!res.ok || !res.formattedPhone) {
-        reportError(res.error ?? 'Unable to send OTP to this number.');
-      } else {
-        setOtpSentTo(res.formattedPhone);
-        setOtpInput('');
-        setResendSeconds(30);
-        setInfoMsg(
-          `6-digit OTP sent to ${res.formattedPhone}. (Local Preview Demo OTP: ${DEMO_PHONE_OTP})`,
-        );
-        onAuthActivity?.('OTP sent! Enter the 6-digit code to finish signing in.');
-      }
+      const res = await sendPhoneOtpFirebase(
+        countryCode,
+        phoneDigits,
+        RECAPTCHA_CONTAINER_ID,
+        verifierRef.current,
+      );
+      verifierRef.current = res.verifier;
+      confirmationRef.current = res.confirmationResult;
+      setOtpSentTo(res.formattedPhone);
+      setOtpInput('');
+      setResendSeconds(30);
+      setInfoMsg(`6-digit SMS verification OTP sent to ${res.formattedPhone}.`);
+      onAuthActivity?.('OTP sent! Enter the 6-digit SMS code to verify.');
+    } catch (err: unknown) {
+      reportError(err);
     } finally {
       setBusyAction(null);
     }
@@ -207,30 +235,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!otpSentTo) return;
+    if (!confirmationRef.current) {
+      reportError(new Error('auth/missing-verification-id: Please request a new OTP code first.'));
+      return;
+    }
     setBusyAction('phone');
     setErrorMsg(null);
     setInfoMsg(null);
     try {
-      const res = await verifyPhoneOtpLocal(otpSentTo, otpInput, DEMO_PHONE_OTP);
-      if (res.error || !res.user) {
-        reportError(res.error ?? 'Invalid OTP code.');
-      } else {
-        onAuthSuccess(res.user);
-        onClose();
-      }
+      const user = await verifyPhoneOtpFirebase(confirmationRef.current, otpInput);
+      clearRecaptcha();
+      onAuthSuccess(user);
+      onClose();
+    } catch (err: unknown) {
+      reportError(err);
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleGuestContinue = () => {
-    const guest = createGuestUser();
-    onContinueAsGuest(guest);
+    clearRecaptcha();
+    onContinueAsGuest(createGuestUser());
     onClose();
   };
-
-  const adminEmailHint = getConfiguredAdminEmail();
 
   return createPortal(
     <div
@@ -264,7 +292,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </p>
         </div>
 
-        {/* Inline Error / Info Banner */}
+        {/* Exact Firebase Auth Error Banner (soft muted rose #F5E6E6) */}
         {errorMsg && (
           <div
             role="alert"
@@ -272,7 +300,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             className="mt-4 rounded-lg bg-[#F5E6E6] border border-[#E5CACA] px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#8C2D32]"
           >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <p className="leading-relaxed">{errorMsg}</p>
+            <p className="leading-relaxed break-words">{errorMsg}</p>
           </div>
         )}
 
@@ -287,7 +315,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
-        {/* Continue with Google */}
+        {/* Continue with Google (real signInWithPopup) */}
         <button
           type="button"
           data-testid="auth-google-btn"
@@ -349,7 +377,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Email & Password Form */}
         {methodTab === 'email' && (
           <form onSubmit={handleEmailSubmit} className="mt-4 space-y-3">
-            {/* Sign In / Create Account sub-toggle */}
             <div className="flex items-center justify-between text-xs">
               <div className="inline-flex items-center gap-3">
                 <button
@@ -403,8 +430,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  onFocus={() => onAuthActivity?.('Enter your name so we can personalize your handbook.')}
-                  placeholder="e.g., Riya Verma"
+                  onFocus={() =>
+                    onAuthActivity?.('Enter your name so we can personalize your handbook.')
+                  }
+                  placeholder="Enter your full name"
                   className="mt-1 w-full rounded-lg border border-[#E2DDD3] bg-[#F9F7F2] px-3 py-2 text-sm text-[#1C2A39] focus:bg-[#FFFFFF] focus:border-[#1C2A39] focus:outline-none"
                 />
               </label>
@@ -431,7 +460,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={emailMode === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                  placeholder={
+                    emailMode === 'signup' ? 'At least 6 characters' : 'Enter your password'
+                  }
                   className="w-full rounded-lg border border-[#E2DDD3] bg-[#F9F7F2] pl-3 pr-10 py-2 text-sm text-[#1C2A39] focus:bg-[#FFFFFF] focus:border-[#1C2A39] focus:outline-none"
                 />
                 <button
@@ -454,16 +485,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {busyAction === 'email' && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{emailMode === 'signup' ? 'Create Account' : 'Sign In'}</span>
             </button>
-
-            <p className="text-[11px] text-[#52606D] text-center leading-relaxed">
-              Admin Editor preview login:{' '}
-              <code className="font-mono text-[#1C2A39]">{adminEmailHint}</code> /{' '}
-              <code className="font-mono text-[#1C2A39]">atlas2027</code>
-            </p>
           </form>
         )}
 
-        {/* Phone Number (OTP) Form */}
+        {/* Phone Number (OTP) Form (real Firebase RecaptchaVerifier + signInWithPhoneNumber) */}
         {methodTab === 'phone' && (
           <div className="mt-4">
             {!otpSentTo ? (
@@ -490,7 +515,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       data-testid="auth-phone-input"
                       value={phoneDigits}
                       onChange={(e) => setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                      onFocus={() => onAuthActivity?.('Enter your 10-digit Indian mobile number for OTP.')}
+                      onFocus={() =>
+                        onAuthActivity?.('Enter your 10-digit mobile number to receive an SMS OTP.')
+                      }
                       placeholder="9876543210"
                       className="flex-1 rounded-lg border border-[#E2DDD3] bg-[#F9F7F2] px-3 py-2 text-sm text-[#1C2A39] tabular-nums focus:bg-[#FFFFFF] focus:border-[#1C2A39] focus:outline-none"
                     />
@@ -514,6 +541,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      clearRecaptcha();
                       setOtpSentTo(null);
                       setOtpInput('');
                       setErrorMsg(null);
@@ -535,7 +563,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     data-testid="auth-otp-input"
                     value={otpInput}
                     onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="123456"
+                    placeholder="Enter 6-digit SMS code"
                     className="mt-1 w-full rounded-lg border border-[#E2DDD3] bg-[#F9F7F2] px-3 py-2.5 text-center tracking-[0.35em] text-base font-bold text-[#1C2A39] tabular-nums focus:bg-[#FFFFFF] focus:border-[#1C2A39] focus:outline-none"
                   />
                 </label>
@@ -570,7 +598,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
-        {/* Continue as Guest */}
+        {/* Invisible reCAPTCHA mount point for Firebase Phone Auth */}
+        <div id={RECAPTCHA_CONTAINER_ID} />
+
+        {/* Strictly separate Read-Only Local Guest Mode */}
         <div className="mt-5 pt-4 border-t border-[#E2DDD3] text-center">
           <button
             type="button"
@@ -578,7 +609,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             onClick={handleGuestContinue}
             className="text-xs font-medium text-[#52606D] hover:text-[#1C2A39] underline underline-offset-2 cursor-pointer"
           >
-            Continue as Guest (Local Preview)
+            Continue as Guest (Read-Only Local Mode)
           </button>
         </div>
       </div>
