@@ -4,11 +4,10 @@ import type {
   AppliedNote,
   CareerRole,
   DecisionStatus,
-  ExamOfficialSyncRecord,
   ExamRecord,
   UserProfile,
 } from '../types/atlas';
-import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import type { ByokSyncController } from '../services/byokNoticeCheck';
 import { getAttemptsPolicyForExam } from '../utils/attempts';
 import { evaluateEligibility } from '../utils/eligibility';
 import { computeExamCountdown } from '../utils/countdown';
@@ -25,9 +24,7 @@ interface ExamsToJobsViewProps {
   appliedNotes: Record<string, AppliedNote>;
   examCart: string[];
   usedAttempts: Record<string, number>;
-  officialSyncCache: Record<string, ExamOfficialSyncRecord>;
-  syncStates: Record<string, ExamSyncUiState>;
-  syncErrors: Record<string, string>;
+  byokSync: ByokSyncController;
   onSelectExam: (exam: ExamRecord) => void;
   onSearchActive?: (query: string) => void;
   onSetDecision: (itemId: string, status: DecisionStatus | undefined) => void;
@@ -36,7 +33,6 @@ interface ExamsToJobsViewProps {
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onSelectUnlockedCareer: (career: CareerRole) => void;
   onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
-  onSyncExamNow: (examId: string) => void;
   onHoverIneligible?: (suggestion: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
@@ -51,9 +47,7 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
   appliedNotes,
   examCart,
   usedAttempts,
-  officialSyncCache,
-  syncStates,
-  syncErrors,
+  byokSync,
   onSelectExam,
   onSearchActive,
   onSetDecision,
@@ -62,7 +56,6 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
   onToggleExamCart,
   onSelectUnlockedCareer,
   onChangeUsedAttempts,
-  onSyncExamNow,
   onHoverIneligible,
   onFlowchartNodeInspect,
   onExpandFlowchart,
@@ -212,16 +205,13 @@ export const ExamsToJobsView: React.FC<ExamsToJobsViewProps> = ({
           appliedNote={appliedNotes[activeExam.id]}
           inCart={examCart.includes(activeExam.id)}
           usedAttempts={usedAttempts[activeExam.id] ?? 0}
-          syncState={syncStates[activeExam.id]}
-          syncRecord={officialSyncCache[activeExam.id]}
-          syncError={syncErrors[activeExam.id]}
+          byokSync={byokSync}
           onSetDecision={onSetDecision}
           onSaveNote={onSaveNote}
           onDeleteNote={onDeleteNote}
           onToggleExamCart={onToggleExamCart}
           onSelectUnlockedCareer={onSelectUnlockedCareer}
           onChangeUsedAttempts={onChangeUsedAttempts}
-          onSyncExamNow={onSyncExamNow}
           onHoverIneligible={onHoverIneligible}
           onFlowchartNodeInspect={onFlowchartNodeInspect}
           onExpandFlowchart={onExpandFlowchart}

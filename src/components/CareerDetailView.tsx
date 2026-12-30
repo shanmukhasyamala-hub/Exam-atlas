@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BellPlus,
   BookmarkCheck,
   Briefcase,
   CheckCircle2,
+  Clock,
   ExternalLink,
   ShoppingBag,
   Sun,
@@ -11,14 +13,16 @@ import {
 } from 'lucide-react';
 import type {
   AppliedNote,
+  CareerCategory,
   CareerRole,
   DecisionStatus,
   EligibilityResult,
-  ExamOfficialSyncRecord,
   ExamRecord,
+  ExamRequestRecord,
   UserProfile,
 } from '../types/atlas';
-import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import type { ByokSyncController } from '../services/byokNoticeCheck';
+import { buildExamRequestKey } from '../services/examRequests';
 import { getAttemptsPolicyForCareer } from '../utils/attempts';
 import { buildCareerJourneyBlueprint } from '../utils/careerJourney';
 import { evaluateEligibility } from '../utils/eligibility';
@@ -32,6 +36,7 @@ import { SampleQuestionsPanel } from './SampleQuestionsPanel';
 
 interface CareerDetailViewProps {
   career: CareerRole;
+  sectorCategory?: CareerCategory;
   exams: ExamRecord[];
   profile: UserProfile;
   eligibility: EligibilityResult;
@@ -40,16 +45,15 @@ interface CareerDetailViewProps {
   appliedNotes: Record<string, AppliedNote>;
   examCart: string[];
   usedAttempts: Record<string, number>;
-  officialSyncCache: Record<string, ExamOfficialSyncRecord>;
-  syncStates: Record<string, ExamSyncUiState>;
-  syncErrors: Record<string, string>;
+  requestedExams: Record<string, ExamRequestRecord>;
+  byokSync: ByokSyncController;
   onSetDecision: (itemId: string, status: DecisionStatus | undefined) => void;
   onSaveNote: (note: AppliedNote) => void;
   onDeleteNote: (itemId: string) => void;
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onOpenExam: (examId: string) => void;
   onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
-  onSyncExamNow: (examId: string) => void;
+  onRequestExam: (sector: CareerCategory, examLabel: string) => void;
   onHoverIneligible?: (suggestion: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
@@ -66,6 +70,7 @@ const DECISION_OPTIONS: DecisionStatus[] = ['Considering', 'Target 2027', 'Ruled
 
 export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
   career,
+  sectorCategory,
   exams,
   profile,
   eligibility,
@@ -74,16 +79,15 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
   appliedNotes,
   examCart,
   usedAttempts,
-  officialSyncCache,
-  syncStates,
-  syncErrors,
+  requestedExams,
+  byokSync,
   onSetDecision,
   onSaveNote,
   onDeleteNote,
   onToggleExamCart,
   onOpenExam,
   onChangeUsedAttempts,
-  onSyncExamNow,
+  onRequestExam,
   onHoverIneligible,
   onFlowchartNodeInspect,
   onExpandFlowchart,
@@ -148,15 +152,12 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
         appliedNote={appliedNotes[drillDownExam.id]}
         isInCart={examCart.includes(drillDownExam.id)}
         usedAttempts={usedAttempts}
-        syncState={syncStates[drillDownExam.id]}
-        syncRecord={officialSyncCache[drillDownExam.id]}
-        syncError={syncErrors[drillDownExam.id]}
+        byokSync={byokSync}
         onBackToRoadmap={() => setDrillDownExamId(null)}
         onToggleExamCart={onToggleExamCart}
         onSaveNote={onSaveNote}
         onDeleteNote={onDeleteNote}
         onChangeUsedAttempts={onChangeUsedAttempts}
-        onSyncExamNow={onSyncExamNow}
         onFlowchartNodeInspect={onFlowchartNodeInspect}
         onExpandFlowchart={onExpandFlowchart}
       />
@@ -204,24 +205,37 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
           </div>
         </div>
 
-        {/* Official Sync Pill + Personalized Attempts Pill */}
-        <div className="flex flex-wrap items-center gap-2 mb-3">
+        {/* Official Verified Source & Optional BYOK Notice Check + Personalized Attempts Pill */}
+        <div className="space-y-2 mb-3">
           {linkedExam && (
             <OfficialSyncBadge
               exam={linkedExam}
-              syncState={syncStates[linkedExam.id]}
-              syncRecord={officialSyncCache[linkedExam.id]}
-              syncError={syncErrors[linkedExam.id]}
-              onSyncNow={onSyncExamNow}
+              hasByokKey={byokSync.hasByokKey}
+              isChecking={Boolean(byokSync.checkingExamIds[linkedExam.id])}
+              checkResult={byokSync.checkResults[linkedExam.id]}
+              personalOverride={byokSync.personalOverrides[linkedExam.id]}
+              onCheckLatestNotice={byokSync.onCheckLatestNotice}
+              onOpenAiSyncSettings={byokSync.onOpenAiSyncSettings}
+              onSaveToPersonalView={byokSync.onSaveToPersonalView}
+              onResetPersonalView={byokSync.onResetPersonalView}
+              onDismissCheckResult={byokSync.onDismissCheckResult}
             />
           )}
-          <AttemptsCompactBadge
-            policy={careerAttemptsPolicy}
-            profile={profile}
-            usedAttempts={currentUsedAttempts}
-            examOrRoleName={attemptTrackingName}
-            size="sm"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {sectorCategory?.tier === 'tier2' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E2DDD3] bg-[#F9F7F2] text-xs font-medium text-[#52606D]">
+                <Clock className="w-3.5 h-3.5" />
+                <span>Tier 2 • Detailed Exam Roadmap Coming Soon</span>
+              </span>
+            )}
+            <AttemptsCompactBadge
+              policy={careerAttemptsPolicy}
+              profile={profile}
+              usedAttempts={currentUsedAttempts}
+              examOrRoleName={attemptTrackingName}
+              size="sm"
+            />
+          </div>
         </div>
 
         <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1C2A39]">
@@ -444,7 +458,8 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
                 </dd>
               </div>
               <p className="mt-2 text-[11px] text-[#52606D]">
-                Auto-verified via Official Sync Engine against government recruitment notices.
+                Verified dates built in — use &ldquo;Check Latest Notice&rdquo; above to visit the
+                portal directly or check with your own Gemini API key.
               </p>
             </div>
           </dl>
@@ -473,12 +488,54 @@ export const CareerDetailView: React.FC<CareerDetailViewProps> = ({
         onChangeUsedAttempts={onChangeUsedAttempts}
       />
 
-      {/* Interactive Multi-Stage Career-Journey Flowchart (for EVERY job in Jobs to Exams) */}
-      <CareerJourneyFlowchart
-        blueprint={journeyBlueprint}
-        exams={exams}
-        onDrillDownExam={handleDrillDownClick}
-      />
+      {/* Tier 1 Verified Career-Journey Flowchart OR Tier 2 Honest Coming Soon Request Banner */}
+      {sectorCategory?.tier === 'tier2' && !linkedExam ? (
+        <section
+          data-testid="tier2-roadmap-coming-soon"
+          className="bg-[#FFFFFF] border border-[#E2DDD3] rounded-xl p-5 sm:p-6 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#F9F7F2] border border-[#E2DDD3] text-[11px] font-semibold text-[#52606D]">
+                <Clock className="w-3 h-3" />
+                <span>Roadmap Coming Soon</span>
+              </span>
+              <h3 className="text-lg font-serif font-bold text-[#1C2A39] mt-2">
+                Verified Exam Flowchart in Progress for {career.title}
+              </h3>
+            </div>
+          </div>
+          <p className="text-xs sm:text-sm text-[#52606D] leading-relaxed max-w-2xl">
+            We only publish paper-by-paper trees and exact cutoffs after verifying official
+            notifications. Click below to bump{' '}
+            <strong className="text-[#1C2A39]">{career.title}</strong> ({sectorCategory.name}) up
+            our verification queue.
+          </p>
+          <div>
+            {requestedExams[buildExamRequestKey(sectorCategory.id, career.title)] ? (
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E3EADD] border border-[#C5D4BC] text-xs font-medium text-[#2C4A2E]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Requested! We&apos;ll prioritize this next.</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onRequestExam(sectorCategory, career.title)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1C2A39] hover:bg-[#2A3D52] text-[#FFFFFF] text-xs font-medium transition-colors cursor-pointer"
+              >
+                <BellPlus className="w-3.5 h-3.5" />
+                <span>Request this exam</span>
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        <CareerJourneyFlowchart
+          blueprint={journeyBlueprint}
+          exams={exams}
+          onDrillDownExam={handleDrillDownClick}
+        />
+      )}
 
       {/* Sample Questions from Primary Linked Exam */}
       {linkedExam && linkedExam.sampleQuestions.length > 0 && (

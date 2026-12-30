@@ -15,11 +15,10 @@ import type {
   AppliedNote,
   CareerRole,
   EligibilityResult,
-  ExamOfficialSyncRecord,
   ExamRecord,
   UserProfile,
 } from '../types/atlas';
-import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import type { ByokSyncController } from '../services/byokNoticeCheck';
 import { getAttemptsPolicyForExam } from '../utils/attempts';
 import { computeExamCountdown } from '../utils/countdown';
 import { AppliedNotePanel } from './AppliedNotePanel';
@@ -36,15 +35,12 @@ interface ExamDrillDownViewProps {
   appliedNote?: AppliedNote;
   isInCart: boolean;
   usedAttempts: Record<string, number>;
-  syncState?: ExamSyncUiState;
-  syncRecord?: ExamOfficialSyncRecord;
-  syncError?: string;
+  byokSync: ByokSyncController;
   onBackToRoadmap: () => void;
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onSaveNote: (note: AppliedNote) => void;
   onDeleteNote: (itemId: string) => void;
   onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
-  onSyncExamNow: (examId: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
 }
@@ -57,15 +53,12 @@ export const ExamDrillDownView: React.FC<ExamDrillDownViewProps> = ({
   appliedNote,
   isInCart,
   usedAttempts,
-  syncState,
-  syncRecord,
-  syncError,
+  byokSync,
   onBackToRoadmap,
   onToggleExamCart,
   onSaveNote,
   onDeleteNote,
   onChangeUsedAttempts,
-  onSyncExamNow,
   onFlowchartNodeInspect,
   onExpandFlowchart,
 }) => {
@@ -127,20 +120,23 @@ export const ExamDrillDownView: React.FC<ExamDrillDownViewProps> = ({
           </div>
         </div>
 
-        {/* Exam Heading + Official Auto-Sync Bar */}
+        {/* Exam Heading + Optional BYOK Official Notice Check */}
         <div className="mt-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <p className="text-xs text-[#52606D] tabular-nums">
-              Drill-Down Exam Blueprint · {exam.conductingBody}
-            </p>
-            <OfficialSyncBadge
-              exam={exam}
-              syncState={syncState}
-              syncRecord={syncRecord}
-              syncError={syncError}
-              onSyncNow={onSyncExamNow}
-            />
-          </div>
+          <p className="text-xs text-[#52606D] tabular-nums">
+            Drill-Down Exam Blueprint · {exam.conductingBody}
+          </p>
+          <OfficialSyncBadge
+            exam={exam}
+            hasByokKey={byokSync.hasByokKey}
+            isChecking={Boolean(byokSync.checkingExamIds[exam.id])}
+            checkResult={byokSync.checkResults[exam.id]}
+            personalOverride={byokSync.personalOverrides[exam.id]}
+            onCheckLatestNotice={byokSync.onCheckLatestNotice}
+            onOpenAiSyncSettings={byokSync.onOpenAiSyncSettings}
+            onSaveToPersonalView={byokSync.onSaveToPersonalView}
+            onResetPersonalView={byokSync.onResetPersonalView}
+            onDismissCheckResult={byokSync.onDismissCheckResult}
+          />
           <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1C2A39]">
             {exam.name}
           </h2>

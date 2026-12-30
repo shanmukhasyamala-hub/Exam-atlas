@@ -5,11 +5,12 @@ import type {
   CareerCategory,
   CareerRole,
   DecisionStatus,
-  ExamOfficialSyncRecord,
   ExamRecord,
+  ExamRequestRecord,
   UserProfile,
 } from '../types/atlas';
-import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import { SECTOR_GROUPS } from '../data/sectors';
+import type { ByokSyncController } from '../services/byokNoticeCheck';
 import { getAttemptsPolicyForCareer } from '../utils/attempts';
 import { resolveLinkedExam } from '../utils/careerJourney';
 import { evaluateCareerEligibility } from '../utils/eligibility';
@@ -28,9 +29,8 @@ interface JobsToExamsViewProps {
   appliedNotes: Record<string, AppliedNote>;
   examCart: string[];
   usedAttempts: Record<string, number>;
-  officialSyncCache: Record<string, ExamOfficialSyncRecord>;
-  syncStates: Record<string, ExamSyncUiState>;
-  syncErrors: Record<string, string>;
+  requestedExams: Record<string, ExamRequestRecord>;
+  byokSync: ByokSyncController;
   onSelectCategory: (catId: string) => void;
   onSelectCareer: (career: CareerRole) => void;
   onSearchActive?: (query: string) => void;
@@ -40,7 +40,7 @@ interface JobsToExamsViewProps {
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onOpenExam: (examId: string) => void;
   onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
-  onSyncExamNow: (examId: string) => void;
+  onRequestExam: (sector: CareerCategory, examLabel: string) => void;
   onHoverIneligible?: (suggestion: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
@@ -64,9 +64,8 @@ export const JobsToExamsView: React.FC<JobsToExamsViewProps> = ({
   appliedNotes,
   examCart,
   usedAttempts,
-  officialSyncCache,
-  syncStates,
-  syncErrors,
+  requestedExams,
+  byokSync,
   onSelectCategory,
   onSelectCareer,
   onSearchActive,
@@ -76,7 +75,7 @@ export const JobsToExamsView: React.FC<JobsToExamsViewProps> = ({
   onToggleExamCart,
   onOpenExam,
   onChangeUsedAttempts,
-  onSyncExamNow,
+  onRequestExam,
   onHoverIneligible,
   onFlowchartNodeInspect,
   onExpandFlowchart,
@@ -137,7 +136,7 @@ export const JobsToExamsView: React.FC<JobsToExamsViewProps> = ({
 
           <div className="grid grid-cols-1 gap-2">
             <label className="sr-only" htmlFor="category-filter">
-              Filter by category
+              Filter by sector
             </label>
             <select
               id="category-filter"
@@ -145,12 +144,21 @@ export const JobsToExamsView: React.FC<JobsToExamsViewProps> = ({
               onChange={(e) => onSelectCategory(e.target.value)}
               className="w-full rounded-lg border border-[#E2DDD3] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#1C2A39]"
             >
-              <option value="all">All 20 Categories ({careers.length} roles)</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.number}. {cat.name} ({cat.roleCount})
-                </option>
-              ))}
+              <option value="all">All 30 Sectors ({careers.length} roles)</option>
+              {SECTOR_GROUPS.map((group) => {
+                const groupCats = categories.filter((c) => c.groupId === group.id);
+                if (groupCats.length === 0) return null;
+                return (
+                  <optgroup key={group.id} label={group.title}>
+                    {groupCats.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.number}. {cat.name} ({cat.roleCount})
+                        {cat.tier === 'tier2' ? ' · Coming Soon' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
             </select>
 
             <div className="flex items-center gap-1 bg-[#FFFFFF] border border-[#E2DDD3] rounded-lg p-1">
@@ -262,6 +270,7 @@ export const JobsToExamsView: React.FC<JobsToExamsViewProps> = ({
       <div className="lg:col-span-8 min-w-0">
         <CareerDetailView
           career={activeCareer}
+          sectorCategory={categories.find((c) => c.id === activeCareer.categoryId)}
           exams={exams}
           profile={profile}
           eligibility={activeEligibility}
@@ -270,16 +279,15 @@ export const JobsToExamsView: React.FC<JobsToExamsViewProps> = ({
           appliedNotes={appliedNotes}
           examCart={examCart}
           usedAttempts={usedAttempts}
-          officialSyncCache={officialSyncCache}
-          syncStates={syncStates}
-          syncErrors={syncErrors}
+          requestedExams={requestedExams}
+          byokSync={byokSync}
           onSetDecision={onSetDecision}
           onSaveNote={onSaveNote}
           onDeleteNote={onDeleteNote}
           onToggleExamCart={onToggleExamCart}
           onOpenExam={onOpenExam}
           onChangeUsedAttempts={onChangeUsedAttempts}
-          onSyncExamNow={onSyncExamNow}
+          onRequestExam={onRequestExam}
           onHoverIneligible={onHoverIneligible}
           onFlowchartNodeInspect={onFlowchartNodeInspect}
           onExpandFlowchart={onExpandFlowchart}

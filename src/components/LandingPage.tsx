@@ -17,8 +17,8 @@ interface LandingPageProps {
 
 const QUICK_CATEGORY_IDS = [
   'civil-services',
-  'banking-finance',
-  'engineering-tech',
+  'public-banking',
+  'core-engineering-psu',
   'defence-forces',
   'railways-transport',
   'law-legal',
@@ -156,7 +156,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </h1>
 
               <p className="mt-5 text-base sm:text-[17px] text-[#52606D] leading-relaxed max-w-xl">
-                Explore 20 categories, 350+ jobs, clear eligibility rules, and step-by-step
+                Explore 30 high-demand sectors, 350+ jobs, clear eligibility rules, and step-by-step
                 vertical process flowcharts. A simple guide to decide your next move.
               </p>
 
@@ -179,7 +179,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <p className="mt-6 text-xs text-[#52606D] tabular-nums">
-                20 Core Domains · {totalCareers} Careers · {totalExams} Deep Exam Process Maps
+                30 High-Demand Sectors · {totalCareers} Careers · {totalExams} Deep Exam Process Maps
               </p>
             </div>
 
@@ -222,7 +222,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => onEnterApp({ tab: 'categories' })}
                 className="text-xs font-medium text-[#1C2A39] hover:underline cursor-pointer"
               >
-                Browse all 20 categories -&gt;
+                Browse all 30 sectors -&gt;
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -387,7 +387,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <span>Private Indian Career &amp; Exam Decision Handbook</span>
           </div>
           <p className="tabular-nums">
-            20 Core Domains · {totalCareers} Careers · Full Process Maps
+            30 High-Demand Sectors · {totalCareers} Careers · Full Process Maps
           </p>
         </div>
       </footer>

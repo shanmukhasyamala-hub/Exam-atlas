@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   ChevronDown,
+  KeyRound,
   LogIn,
   LogOut,
   Menu,
   Pause,
   Play,
+  Settings,
   ShoppingBag,
   SlidersHorizontal,
   User,
@@ -25,7 +27,9 @@ interface TopNavbarProps {
   alerts: AlertNotification[];
   browserNotificationsEnabled: boolean;
   mascotPaused: boolean;
+  hasByokKey: boolean;
   onToggleMascotPause: () => void;
+  onOpenAiSyncSettings: () => void;
   onSelectTab: (tab: AppModeTab, triggerEl?: HTMLElement | null) => void;
   onGoHome: () => void;
   onOpenAuth: (mode?: 'signin' | 'signup') => void;
@@ -44,7 +48,7 @@ interface TopNavbarProps {
 const MODE_TABS: Array<{ id: AppModeTab; label: string }> = [
   { id: 'jobs-to-exams', label: 'Jobs to Exams' },
   { id: 'exams-to-jobs', label: 'Exams to Jobs' },
-  { id: 'categories', label: 'All 20 Categories' },
+  { id: 'categories', label: 'All 30 Sectors' },
   { id: 'decisions', label: 'My Decisions & Cart' },
 ];
 
@@ -56,7 +60,9 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   alerts,
   browserNotificationsEnabled,
   mascotPaused,
+  hasByokKey,
   onToggleMascotPause,
+  onOpenAiSyncSettings,
   onSelectTab,
   onGoHome,
   onOpenAuth,
@@ -230,6 +236,32 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             />
           </div>
 
+          {/* Optional AI Sync Settings (BYOK) Trigger — Accessible to both Signed-In & Guest users */}
+          <button
+            type="button"
+            data-testid="navbar-settings-btn"
+            onClick={() => {
+              setNotifOpen(false);
+              setProfileOpen(false);
+              onOpenAiSyncSettings();
+            }}
+            aria-label="AI Sync Settings (Optional Gemini API Key)"
+            title={
+              hasByokKey
+                ? 'AI Sync Settings — Personal Gemini key saved locally'
+                : 'AI Sync Settings — Bring your own optional Gemini API key'
+            }
+            className="relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#E2DDD3] bg-[#F9F7F2] hover:border-[#1C2A39] text-[#1C2A39] transition-colors cursor-pointer"
+          >
+            <Settings className="w-4 h-4" />
+            {hasByokKey && (
+              <span
+                data-testid="byok-active-dot"
+                className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#2C4A2E] border border-[#FFFFFF]"
+              />
+            )}
+          </button>
+
           {/* Profile Chip & Dropdown when signed in, or Sign In button when guest/signed-out */}
           {isSignedIn && authUser ? (
             <div className="relative" ref={profileWrapperRef}>
@@ -308,6 +340,26 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                       {cartCount > 0 && (
                         <span className="text-[11px] font-semibold text-[#2C4A2E] tabular-nums">
                           {cartCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        onOpenAiSyncSettings();
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-xs text-[#1C2A39] hover:bg-[#F9F7F2] flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <KeyRound className="w-3.5 h-3.5 text-[#52606D]" />
+                        <span>AI Sync Settings (BYOK)</span>
+                      </span>
+                      {hasByokKey && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#E3EADD] text-[#2C4A2E]">
+                          Saved
                         </span>
                       )}
                     </button>

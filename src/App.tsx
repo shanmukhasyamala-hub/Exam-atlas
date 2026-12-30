@@ -8,9 +8,12 @@ import type {
   AppModeTab,
   AppliedNote,
   AuthUser,
+  ByokNoticeCheckResult,
+  CareerCategory,
   CareerRole,
   DecisionStatus,
   ExamRecord,
+  ExamRequestRecord,
   MascotFetchRequest,
   MascotPose,
   PersistedAtlasState,
@@ -34,8 +37,18 @@ import {
   signOutFirebase,
   subscribeToFirebaseAuth,
 } from './utils/authClient';
-import { buildOfficialUpdateAlert } from './services/officialSync';
-import { useAutoSyncExams } from './hooks/useAutoSyncExams';
+import {
+  clearByokApiKey,
+  loadByokApiKey,
+  loadPersonalExamOverrides,
+  removePersonalExamOverride,
+  runByokOfficialNoticeCheck,
+  saveByokApiKey,
+  savePersonalExamOverride,
+  type ByokSyncController,
+  type PersonalExamOverrideEntry,
+} from './services/byokNoticeCheck';
+import { loadRequestedExams, submitExamRequest } from './services/examRequests';
 import { LandingPage } from './components/LandingPage';
 import { TopNavbar } from './components/TopNavbar';
 import { EligibilityStrip } from './components/EligibilityStrip';
@@ -46,6 +59,7 @@ import { MyDecisionsCartView } from './components/MyDecisionsCartView';
 import { MascotCompanion } from './components/MascotCompanion';
 import { AuthModal } from './components/AuthModal';
 import { AccountDetailsModal } from './components/AccountDetailsModal';
+import { AiSyncSettingsModal } from './components/AiSyncSettingsModal';
 import type { ActiveRealityCheck } from './components/ExamFlowchart';
 
 function shouldAutostartMainApp(): boolean {
@@ -71,12 +85,28 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
   const [accountDetailsOpen, setAccountDetailsOpen] = useState(false);
+  const [aiSyncSettingsOpen, setAiSyncSettingsOpen] = useState(false);
   const [pendingEntry, setPendingEntry] = useState<{
     tab?: AppModeTab;
     categoryId?: string;
   } | null>(null);
 
   const [state, setState] = useState<PersistedAtlasState>(() => atlasRepository.load());
+
+  // Strictly local-only BYOK Gemini API key & personal browser overrides (NEVER sent to Firestore/backend)
+  const [byokApiKey, setByokApiKey] = useState<string>(() => loadByokApiKey());
+  const [personalOverrides, setPersonalOverrides] = useState<
+    Record<string, PersonalExamOverrideEntry>
+  >(() => loadPersonalExamOverrides());
+  const [checkingExamIds, setCheckingExamIds] = useState<Record<string, boolean>>({});
+  const [byokCheckResults, setByokCheckResults] = useState<
+    Record<string, ByokNoticeCheckResult>
+  >({});
+
+  // Tier 2 "Request this exam" votes (localStorage + Firestore `exam_requests` mirror)
+  const [requestedExams, setRequestedExams] = useState<Record<string, ExamRequestRecord>>(() =>
+    loadRequestedExams(),
+  );
 
   // Subscribe strictly to real Firebase onAuthStateChanged(auth, ...) and purge any legacy mock sessions
   useEffect(() => {
@@ -178,44 +208,30 @@ export default function App() {
     }
   }, [state, authUser]);
 
-  // Merge base exams with auto-applied official sync overrides
+  // Merge built-in verified exams with strictly local personal overrides saved explicitly by this user.
+  // Zero background AI calls run on load; shared verified data is never silently overwritten.
   const exams: ExamRecord[] = useMemo(() => {
     return INITIAL_EXAMS.map((base) => {
-      const override = state.examOverrides[base.id];
-      const syncRec = state.officialSyncCache[base.id];
-      if (!override && !syncRec) return base;
+      const personal = personalOverrides[base.id];
+      if (!personal) return base;
+      const patch = personal.patch;
       return {
         ...base,
-        ...(override ?? {}),
-        eligibility: override?.eligibility
-          ? { ...base.eligibility, ...override.eligibility }
+        ...patch,
+        eligibility: patch.eligibility
+          ? { ...base.eligibility, ...patch.eligibility }
           : base.eligibility,
-        attemptsPolicy: override?.attemptsPolicy ?? base.attemptsPolicy,
-        flowchart: override?.flowchart ?? base.flowchart,
-        flowchartTree: override?.flowchartTree ?? base.flowchartTree,
-        lastSyncedAt: syncRec?.lastSyncedAt ?? override?.lastSyncedAt ?? base.lastSyncedAt,
-        lastVerified: syncRec?.lastVerifiedDate ?? override?.lastVerified ?? base.lastVerified,
+        attemptsPolicy: patch.attemptsPolicy ?? base.attemptsPolicy,
+        flowchart: patch.flowchart ?? base.flowchart,
+        flowchartTree: patch.flowchartTree ?? base.flowchartTree,
+        lastVerified: personal.savedDate,
         recentOfficialChanges:
-          syncRec?.recentOfficialChanges ??
-          override?.recentOfficialChanges ??
-          base.recentOfficialChanges,
+          personal.changes.length > 0
+            ? [...personal.changes, ...(base.recentOfficialChanges ?? [])]
+            : base.recentOfficialChanges,
       };
     });
-  }, [state.examOverrides, state.officialSyncCache]);
-
-  // Priority tracked exams for polite background stale checks (>24h old)
-  const priorityExamIds = useMemo(() => {
-    const tracked = new Set<string>(state.examCart);
-    for (const [id, status] of Object.entries(state.decisions)) {
-      if (status === 'Target 2027') tracked.add(id);
-    }
-    for (const [id, note] of Object.entries(state.appliedNotes)) {
-      if (note.hasApplied) tracked.add(id);
-    }
-    tracked.add(selectedExamId);
-    tracked.add('upsc-cse');
-    return Array.from(tracked);
-  }, [state.examCart, state.decisions, state.appliedNotes, selectedExamId]);
+  }, [personalOverrides]);
 
   const sendBrowserNotification = useCallback(
     (title: string, body: string) => {
@@ -237,71 +253,147 @@ export default function App() {
     [],
   );
 
-  // Self-Updating Official Sync Engine (24h stale background check + manual on-demand sync)
-  const { syncStates, syncErrors, syncExamNow, checkExamIfStale } = useAutoSyncExams({
-    exams,
-    officialSyncCache: state.officialSyncCache,
-    enabled: stage === 'app',
-    priorityExamIds,
-    onApplyOfficialSync: ({ exam, patch, changes, syncRecord, isBackground }) => {
-      setState((prev) => {
-        const isTracked =
-          prev.examCart.includes(exam.id) ||
-          prev.decisions[exam.id] === 'Target 2027' ||
-          Boolean(prev.appliedNotes[exam.id]?.hasApplied);
+  // Optional BYOK handlers (100% client-side; zero API key required out of the box)
+  const handleSaveByokKey = useCallback(
+    (rawKey: string) => {
+      const cleaned = saveByokApiKey(rawKey);
+      setByokApiKey(cleaned);
+      triggerMascot(
+        'holding',
+        'Saved your Gemini API key locally in this browser! Click "Check Latest Notice" on any exam.',
+        4800,
+      );
+    },
+    [triggerMascot],
+  );
 
-        let nextOfficialAlerts = prev.officialUpdateAlerts;
-        if (changes.length > 0 && (isTracked || !isBackground)) {
-          const newAlert = buildOfficialUpdateAlert(exam, changes);
-          if (!prev.officialUpdateAlerts.some((a) => a.id === newAlert.id)) {
-            nextOfficialAlerts = [newAlert, ...prev.officialUpdateAlerts].slice(0, 15);
-            if (prev.browserNotificationsEnabled) {
-              sendBrowserNotification(newAlert.title, newAlert.message);
-            }
-          }
-        }
+  const handleClearByokKey = useCallback(() => {
+    clearByokApiKey();
+    setByokApiKey('');
+    triggerMascot(
+      'peeking',
+      'Cleared your local API key. Exam Atlas will use built-in verified dates.',
+      4000,
+    );
+  }, [triggerMascot]);
 
-        return {
-          ...prev,
-          examOverrides: {
-            ...prev.examOverrides,
-            [exam.id]: {
-              ...(prev.examOverrides[exam.id] ?? {}),
-              ...patch,
-            },
-          },
-          officialSyncCache: {
-            ...prev.officialSyncCache,
-            [exam.id]: syncRecord,
-          },
-          officialUpdateAlerts: nextOfficialAlerts,
-        };
-      });
+  const handleCheckLatestNotice = useCallback(
+    async (examId: string) => {
+      const exam = exams.find((e) => e.id === examId);
+      if (!exam || checkingExamIds[examId]) return;
 
-      if (changes.length > 0) {
-        triggerMascot(
-          'celebrating',
-          `New official notice found for ${exam.shortName}! Updated automatically.`,
-          6500,
-        );
-      } else if (!isBackground) {
+      if (!byokApiKey.trim()) {
+        setAiSyncSettingsOpen(true);
+        return;
+      }
+
+      setCheckingExamIds((prev) => ({ ...prev, [examId]: true }));
+      const result = await runByokOfficialNoticeCheck(exam, byokApiKey);
+      setCheckingExamIds((prev) => ({ ...prev, [examId]: false }));
+      setByokCheckResults((prev) => ({ ...prev, [examId]: result }));
+
+      if (result.status === 'changes-detected') {
+        triggerMascot('celebrating', 'New notice spotted—check the official link!', 6500);
+      } else if (result.status === 'no-changes') {
         triggerMascot(
           'pointing',
-          `Verified ${exam.shortName} against official notices — dates & rules are up to date!`,
-          4200,
+          `Checked ${exam.shortName}'s official portal — your verified dates are up to date!`,
+          4500,
         );
-      }
-    },
-    onSyncError: (exam, _msg, isBackground) => {
-      if (!isBackground) {
+      } else if (result.status === 'error') {
         triggerMascot(
           'holding',
-          `Could not reach ${exam.shortName}'s official portal right now — keeping your last verified data!`,
+          `Could not complete the AI check for ${exam.shortName} — your verified dates remain intact.`,
           4800,
         );
       }
     },
-  });
+    [exams, checkingExamIds, byokApiKey, triggerMascot],
+  );
+
+  const handleSaveToPersonalView = useCallback(
+    (examId: string, result: ByokNoticeCheckResult) => {
+      if (!result.proposedPatch) return;
+      const updated = savePersonalExamOverride(examId, {
+        patch: result.proposedPatch,
+        savedAt: new Date().toISOString(),
+        savedDate: result.checkedDate,
+        noticeTitle: result.noticeTitle,
+        officialSourceUrl: result.officialSourceUrl,
+        changes: result.detectedChanges,
+      });
+      setPersonalOverrides(updated);
+      setByokCheckResults((prev) => {
+        const next = { ...prev };
+        delete next[examId];
+        return next;
+      });
+      triggerMascot(
+        'holding',
+        'Saved to your personal browser view! Shared verified dates remain untouched.',
+        4800,
+      );
+    },
+    [triggerMascot],
+  );
+
+  const handleResetPersonalView = useCallback(
+    (examId: string) => {
+      const updated = removePersonalExamOverride(examId);
+      setPersonalOverrides(updated);
+      triggerMascot('peeking', 'Restored Exam Atlas verified default dates.', 3600);
+    },
+    [triggerMascot],
+  );
+
+  const handleDismissCheckResult = useCallback((examId: string) => {
+    setByokCheckResults((prev) => {
+      const next = { ...prev };
+      delete next[examId];
+      return next;
+    });
+  }, []);
+
+  const byokSync: ByokSyncController = useMemo(
+    () => ({
+      hasByokKey: byokApiKey.trim().length > 0,
+      checkingExamIds,
+      checkResults: byokCheckResults,
+      personalOverrides,
+      onCheckLatestNotice: (examId) => void handleCheckLatestNotice(examId),
+      onOpenAiSyncSettings: () => setAiSyncSettingsOpen(true),
+      onSaveToPersonalView: handleSaveToPersonalView,
+      onResetPersonalView: handleResetPersonalView,
+      onDismissCheckResult: handleDismissCheckResult,
+    }),
+    [
+      byokApiKey,
+      checkingExamIds,
+      byokCheckResults,
+      personalOverrides,
+      handleCheckLatestNotice,
+      handleSaveToPersonalView,
+      handleResetPersonalView,
+      handleDismissCheckResult,
+    ],
+  );
+
+  const handleRequestExam = useCallback(
+    (sector: CareerCategory, examLabel: string) => {
+      const record = submitExamRequest({
+        sectorId: sector.id,
+        sectorName: sector.name,
+        label: examLabel,
+        userId: authUser && !authUser.isGuest ? authUser.uid : null,
+      });
+      setRequestedExams((prev) => ({
+        ...prev,
+        [record.key]: record,
+      }));
+      triggerMascot('pointing', 'Got it! Added to our priority list.', 4800);
+    },
+    [authUser, triggerMascot],
+  );
 
   // Live eligibility count across all 360+ roles
   const eligibleCareersCount = useMemo(() => {
@@ -447,8 +539,8 @@ export default function App() {
         pose: 'pointing',
       },
       categories: {
-        label: 'All 20 Categories',
-        tip: 'Browsing all 20 Indian career domains — jump straight into any field!',
+        label: 'All 30 Sectors',
+        tip: 'Browsing all 30 high-demand Indian sectors — Tier 1 verified roadmaps & Tier 2 exam requests!',
         pose: 'pointing',
       },
       decisions: {
@@ -581,8 +673,6 @@ export default function App() {
 
   const handleSelectCareer = (career: CareerRole) => {
     setSelectedCareerId(career.id);
-    const linked = resolveLinkedExam(career, exams);
-    if (linked) void checkExamIfStale(linked.id);
     triggerMascot(
       'pointing',
       `Viewing ${career.title} roadmap — click any exam node to open its full flowchart!`,
@@ -597,7 +687,6 @@ export default function App() {
     openView: () => void,
   ) => {
     const exam = exams.find((e) => e.id === examId);
-    if (exam) void checkExamIfStale(exam.id);
     const tip =
       mascotTip ??
       `Opened ${exam?.shortName ?? stageTitle}'s complete exam flowchart and syllabus!`;
@@ -621,14 +710,12 @@ export default function App() {
 
   const handleSelectExam = (exam: ExamRecord) => {
     setSelectedExamId(exam.id);
-    void checkExamIfStale(exam.id);
     triggerMascot('pointing', `Exploring ${exam.shortName} — check unlocked jobs, attempts, and sample questions below!`);
   };
 
   const handleOpenExam = (examId: string) => {
     setSelectedExamId(examId);
     setActiveTab('exams-to-jobs');
-    void checkExamIfStale(examId);
     triggerMascot('pulling', 'Opened the full exam dossier and vertical flowchart!');
   };
 
@@ -636,8 +723,6 @@ export default function App() {
     setSelectedCategoryId(career.categoryId);
     setSelectedCareerId(career.id);
     setActiveTab('jobs-to-exams');
-    const linked = resolveLinkedExam(career, exams);
-    if (linked) void checkExamIfStale(linked.id);
     triggerMascot('pointing', `Viewing ${career.title} — scroll for its Career-Journey Flowchart.`);
   };
 
@@ -881,6 +966,13 @@ export default function App() {
           onSwitchAccount={() => handleOpenAuth('signin')}
         />
       )}
+      <AiSyncSettingsModal
+        open={aiSyncSettingsOpen}
+        savedApiKey={byokApiKey}
+        onSaveKey={handleSaveByokKey}
+        onClearKey={handleClearByokKey}
+        onClose={() => setAiSyncSettingsOpen(false)}
+      />
     </>
   );
 
@@ -930,12 +1022,14 @@ export default function App() {
         alerts={alerts}
         browserNotificationsEnabled={state.browserNotificationsEnabled}
         mascotPaused={mascotPaused}
+        hasByokKey={byokApiKey.trim().length > 0}
         onToggleMascotPause={handleToggleMascotPause}
         onSelectTab={handleSelectTab}
         onGoHome={() => setStage('landing')}
         onOpenAuth={handleOpenAuth}
         onEditEligibility={handleEditEligibility}
         onOpenAccountDetails={() => setAccountDetailsOpen(true)}
+        onOpenAiSyncSettings={() => setAiSyncSettingsOpen(true)}
         onSignOut={handleSignOut}
         onToggleBrowserNotifications={handleToggleBrowserNotifications}
         onTriggerTestAlert={handleTriggerTestAlert}
@@ -982,9 +1076,8 @@ export default function App() {
             appliedNotes={state.appliedNotes}
             examCart={state.examCart}
             usedAttempts={state.usedAttempts}
-            officialSyncCache={state.officialSyncCache}
-            syncStates={syncStates}
-            syncErrors={syncErrors}
+            requestedExams={requestedExams}
+            byokSync={byokSync}
             onSelectCategory={(catId) => {
               setSelectedCategoryId(catId);
               if (catId !== 'all') {
@@ -1000,7 +1093,7 @@ export default function App() {
             onToggleExamCart={handleToggleExamCart}
             onOpenExam={handleOpenExam}
             onChangeUsedAttempts={handleChangeUsedAttempts}
-            onSyncExamNow={(examId) => void syncExamNow(examId)}
+            onRequestExam={handleRequestExam}
             onHoverIneligible={handleHoverIneligible}
             onFlowchartNodeInspect={handleFlowchartNodeInspect}
             onExpandFlowchart={handleExpandFlowchart}
@@ -1018,9 +1111,7 @@ export default function App() {
             appliedNotes={state.appliedNotes}
             examCart={state.examCart}
             usedAttempts={state.usedAttempts}
-            officialSyncCache={state.officialSyncCache}
-            syncStates={syncStates}
-            syncErrors={syncErrors}
+            byokSync={byokSync}
             onSelectExam={handleSelectExam}
             onSearchActive={handleSearchActive}
             onSetDecision={handleSetDecision}
@@ -1029,7 +1120,6 @@ export default function App() {
             onToggleExamCart={handleToggleExamCart}
             onSelectUnlockedCareer={handleOpenCareerFromAnywhere}
             onChangeUsedAttempts={handleChangeUsedAttempts}
-            onSyncExamNow={(examId) => void syncExamNow(examId)}
             onHoverIneligible={handleHoverIneligible}
             onFlowchartNodeInspect={handleFlowchartNodeInspect}
             onExpandFlowchart={handleExpandFlowchart}
@@ -1041,14 +1131,16 @@ export default function App() {
             categories={CAREER_CATEGORIES}
             careers={ALL_CAREERS}
             profile={state.profile}
+            requestedExams={requestedExams}
             onOpenCategory={(catId) => {
               setSelectedCategoryId(catId);
               const first = ALL_CAREERS.find((c) => c.categoryId === catId);
               if (first) setSelectedCareerId(first.id);
               setActiveTab('jobs-to-exams');
-              triggerMascot('pulling', 'Filtered directory to your chosen career domain!');
+              triggerMascot('pulling', 'Filtered directory to your chosen career sector!');
             }}
             onOpenCareer={handleOpenCareerFromAnywhere}
+            onRequestExam={handleRequestExam}
             onSearchActive={handleSearchActive}
           />
         )}

@@ -14,11 +14,10 @@ import type {
   CareerRole,
   DecisionStatus,
   EligibilityResult,
-  ExamOfficialSyncRecord,
   ExamRecord,
   UserProfile,
 } from '../types/atlas';
-import type { ExamSyncUiState } from '../hooks/useAutoSyncExams';
+import type { ByokSyncController } from '../services/byokNoticeCheck';
 import { getAttemptsPolicyForExam } from '../utils/attempts';
 import { computeExamCountdown, formatReadableDate } from '../utils/countdown';
 import { AppliedNotePanel } from './AppliedNotePanel';
@@ -36,16 +35,13 @@ interface ExamDetailViewProps {
   appliedNote?: AppliedNote;
   inCart: boolean;
   usedAttempts: number;
-  syncState?: ExamSyncUiState;
-  syncRecord?: ExamOfficialSyncRecord;
-  syncError?: string;
+  byokSync: ByokSyncController;
   onSetDecision: (itemId: string, status: DecisionStatus | undefined) => void;
   onSaveNote: (note: AppliedNote) => void;
   onDeleteNote: (itemId: string) => void;
   onToggleExamCart: (examId: string, triggerEl?: HTMLElement | null) => void;
   onSelectUnlockedCareer: (career: CareerRole) => void;
   onChangeUsedAttempts: (itemKey: string, nextUsed: number, label: string) => void;
-  onSyncExamNow: (examId: string) => void;
   onHoverIneligible?: (suggestion: string) => void;
   onFlowchartNodeInspect?: (check: ActiveRealityCheck, el?: HTMLElement | null) => void;
   onExpandFlowchart?: (expanded: boolean, triggerEl?: HTMLElement | null) => void;
@@ -62,16 +58,13 @@ export const ExamDetailView: React.FC<ExamDetailViewProps> = ({
   appliedNote,
   inCart,
   usedAttempts,
-  syncState,
-  syncRecord,
-  syncError,
+  byokSync,
   onSetDecision,
   onSaveNote,
   onDeleteNote,
   onToggleExamCart,
   onSelectUnlockedCareer,
   onChangeUsedAttempts,
-  onSyncExamNow,
   onHoverIneligible,
   onFlowchartNodeInspect,
   onExpandFlowchart,
@@ -119,22 +112,29 @@ export const ExamDetailView: React.FC<ExamDetailViewProps> = ({
           </div>
         </div>
 
-        {/* Official Sync Pill + Personalized Attempts Pill */}
-        <div className="flex flex-wrap items-center gap-2 mb-3">
+        {/* Official Verified Source & Optional BYOK Notice Check + Personalized Attempts Pill */}
+        <div className="space-y-2 mb-3">
           <OfficialSyncBadge
             exam={exam}
-            syncState={syncState}
-            syncRecord={syncRecord}
-            syncError={syncError}
-            onSyncNow={onSyncExamNow}
+            hasByokKey={byokSync.hasByokKey}
+            isChecking={Boolean(byokSync.checkingExamIds[exam.id])}
+            checkResult={byokSync.checkResults[exam.id]}
+            personalOverride={byokSync.personalOverrides[exam.id]}
+            onCheckLatestNotice={byokSync.onCheckLatestNotice}
+            onOpenAiSyncSettings={byokSync.onOpenAiSyncSettings}
+            onSaveToPersonalView={byokSync.onSaveToPersonalView}
+            onResetPersonalView={byokSync.onResetPersonalView}
+            onDismissCheckResult={byokSync.onDismissCheckResult}
           />
-          <AttemptsCompactBadge
-            policy={attemptsPolicy}
-            profile={profile}
-            usedAttempts={usedAttempts}
-            examOrRoleName={exam.shortName}
-            size="sm"
-          />
+          <div>
+            <AttemptsCompactBadge
+              policy={attemptsPolicy}
+              profile={profile}
+              usedAttempts={usedAttempts}
+              examOrRoleName={exam.shortName}
+              size="sm"
+            />
+          </div>
         </div>
 
         <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#1C2A39]">{exam.name}</h2>

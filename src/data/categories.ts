@@ -7,6 +7,11 @@ import type {
 } from '../types/atlas';
 import { FEATURED_CAREERS } from './featuredCareers';
 import { getAttemptsPolicyForCareer } from '../utils/attempts';
+import {
+  SECTOR_BY_ID,
+  buildTieredSectorCategories,
+  resolveSectorIdForCareer,
+} from './sectors';
 
 interface CategoryBlueprint {
   id: string;
@@ -1109,17 +1114,15 @@ for (const group of EXTENDED_SUBROLES) {
 }
 
 for (const career of ALL_CAREERS) {
+  const mappedSectorId = resolveSectorIdForCareer(career);
+  const mappedSector = SECTOR_BY_ID.get(mappedSectorId);
+  if (mappedSector) {
+    career.categoryId = mappedSector.id;
+    career.categoryName = mappedSector.name;
+  }
   if (!career.attemptsPolicy) {
     career.attemptsPolicy = getAttemptsPolicyForCareer(career);
   }
 }
 
-export const CAREER_CATEGORIES: CareerCategory[] = BLUEPRINTS.map((bp) => ({
-  id: bp.id,
-  number: bp.number,
-  name: bp.name,
-  shortName: bp.shortName,
-  summary: bp.summary,
-  primaryExams: bp.primaryExams,
-  roleCount: ALL_CAREERS.filter((c) => c.categoryId === bp.id).length,
-}));
+export const CAREER_CATEGORIES: CareerCategory[] = buildTieredSectorCategories(ALL_CAREERS);

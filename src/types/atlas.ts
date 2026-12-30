@@ -291,14 +291,49 @@ export interface CareerRole {
   dayInTheLife: string;
 }
 
+export type SectorGroupId =
+  | 'core-govt'
+  | 'finance-business'
+  | 'tech-engineering'
+  | 'science-health-creative';
+
+export type SectorTier = 'tier1' | 'tier2';
+
 export interface CareerCategory {
   id: string;
   number: number;
+  groupId: SectorGroupId;
+  groupTitle: string;
+  tier: SectorTier;
   name: string;
   shortName: string;
+  /** Concise exam/role scope subtitle shown under sector heading */
+  subtitle: string;
   summary: string;
   primaryExams: string[];
+  verifiedExamIds: string[];
+  comingSoonExams: string[];
   roleCount: number;
+}
+
+export interface ExamRequestRecord {
+  key: string;
+  label: string;
+  sectorId: string;
+  sectorName: string;
+  requestedAt: string;
+}
+
+export interface ByokNoticeCheckResult {
+  examId: string;
+  status: 'no-changes' | 'changes-detected' | 'error';
+  checkedAt: string;
+  checkedDate: string;
+  noticeTitle: string;
+  officialSourceUrl: string;
+  detectedChanges: OfficialSyncChange[];
+  proposedPatch?: Partial<ExamRecord>;
+  error?: string;
 }
 
 export interface EligibilityResult {
