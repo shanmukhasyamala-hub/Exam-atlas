@@ -1,0 +1,6 @@
+{
+  "name": "Exam Atlas",
+  "description": "An uncluttered Indian Career & Exam Decision Guide with 20 categories, 350+ careers, live eligibility checks, vertical process flowcharts, and personal decision tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
